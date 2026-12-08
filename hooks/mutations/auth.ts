@@ -13,6 +13,9 @@ export const LOGIN_MUTATION = gql`
           id
           firstName
           lastName
+          gender
+          dateOfBirth
+          profilePhotoUrl
           email
           phoneNumber
           username
@@ -76,6 +79,9 @@ export const REGISTER_MUTATION = gql`
         id
         firstName
         lastName
+        gender
+        dateOfBirth
+        profilePhotoUrl
         email
         phoneNumber
         username
@@ -94,6 +100,9 @@ export const ADMIN_CREATE_USER_MUTATION = gql`
         id
         firstName
         lastName
+        gender
+        dateOfBirth
+        profilePhotoUrl
         email
         phoneNumber
         username
@@ -138,6 +147,9 @@ export const ADMIN_UPDATE_USER_MUTATION = gql`
         id
         firstName
         lastName
+        gender
+        dateOfBirth
+        profilePhotoUrl
         email
         phoneNumber
         username
@@ -172,6 +184,9 @@ export const UPDATE_MY_PROFILE_MUTATION = gql`
         id
         firstName
         lastName
+        gender
+        dateOfBirth
+        profilePhotoUrl
         email
         phoneNumber
         username
@@ -180,6 +195,15 @@ export const UPDATE_MY_PROFILE_MUTATION = gql`
         departments {
           id
           name
+        }
+        settings {
+          id
+          workerId
+          fontSize
+          theme
+          settingsJson
+          createdAt
+          updatedAt
         }
       }
     }

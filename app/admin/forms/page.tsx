@@ -10,6 +10,7 @@ import FormActionsDisplay from "@/components/form-actions-display";
 import AddActionConsumableModal from "@/components/add-action-consumable-modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { IntelDatePicker } from "@/components/ui/intel-date-picker";
 import {
   Select,
   SelectContent,
@@ -1125,14 +1126,13 @@ export default function FormsPage() {
         );
       case "date":
         return (
-          <Input
-            type="date"
-            className="border-2"
+          <IntelDatePicker
+            inputClassName="border-2"
             value={previewFormValues[f.id] || ""}
-            onChange={(e) =>
+            onChange={(val) =>
               setPreviewFormValues({
                 ...previewFormValues,
-                [f.id]: e.target.value,
+                [f.id]: val,
               })
             }
           />

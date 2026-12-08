@@ -3,6 +3,10 @@
 // @ts-nocheck - extracted from app/admin/forms/page.tsx (legacy untyped editor)
 import { useEffect, useState } from "react";
 import {
+  parseOrdersListenerConfig,
+  serializeOrdersListenerConfig,
+} from "@/components/consultation/orders-listener-field";
+import {
   Bold,
   Italic,
   Underline,
@@ -149,6 +153,7 @@ export function FieldEditor({
     "table",
     "labRecord",
     "actionListener",
+    "ordersListener",
   ].includes(type);
 
   useEffect(() => {
@@ -292,6 +297,9 @@ export function FieldEditor({
                   </SelectItem>
                   <SelectItem value="actionListener">
                     Product Listener
+                  </SelectItem>
+                  <SelectItem value="ordersListener">
+                    Orders Listener (Lab Results)
                   </SelectItem>
                 </SelectContent>
               </Select>
@@ -819,6 +827,55 @@ export function FieldEditor({
                 </p>
               </div>
             )}
+            {type === "ordersListener" && (() => {
+              const cfg = parseOrdersListenerConfig(options);
+              const updateCfg = (patch: Partial<typeof cfg>) => {
+                setOptions(serializeOrdersListenerConfig({ ...cfg, ...patch }));
+              };
+              return (
+                <div className="space-y-2.5 border border-dashed rounded-lg p-3">
+                  <div className="text-xs font-semibold">
+                    Orders Listener Settings
+                  </div>
+                  <label className="flex items-center justify-between gap-2 text-xs cursor-pointer">
+                    <span>Show pending &amp; in-progress orders</span>
+                    <input
+                      type="checkbox"
+                      checked={cfg.showPending}
+                      onChange={(e) => updateCfg({ showPending: e.target.checked })}
+                      className="h-4 w-4 accent-primary"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 text-xs cursor-pointer">
+                    <span>Show released lab results</span>
+                    <input
+                      type="checkbox"
+                      checked={cfg.showResults}
+                      onChange={(e) => updateCfg({ showResults: e.target.checked })}
+                      className="h-4 w-4 accent-primary"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 text-xs cursor-pointer">
+                    <span>Show cancelled / not-done items</span>
+                    <input
+                      type="checkbox"
+                      checked={cfg.showCancelled}
+                      onChange={(e) => updateCfg({ showCancelled: e.target.checked })}
+                      className="h-4 w-4 accent-primary"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 text-xs cursor-pointer">
+                    <span>Auto-refresh on live SSE updates</span>
+                    <input
+                      type="checkbox"
+                      checked={cfg.liveUpdates}
+                      onChange={(e) => updateCfg({ liveUpdates: e.target.checked })}
+                      className="h-4 w-4 accent-primary"
+                    />
+                  </label>
+                </div>
+              );
+            })()}
             {type === "labRecord" && (
               <div className="space-y-3 border border-dashed rounded-lg p-3">
                 <div className="flex items-center justify-between gap-2">

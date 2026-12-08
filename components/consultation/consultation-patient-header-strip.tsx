@@ -5,6 +5,7 @@ import {
   Building2,
   Check,
   ChevronDown,
+  Flag,
   History as HistoryIcon,
   Plus,
   StickyNote,
@@ -32,7 +33,10 @@ import {
 import { PatientIdentificationDropdownContent } from "@/components/consultation/consultation-top-dropdowns";
 import VisitNotesFloating, {
   type VisitDepartmentOption,
+  type AddNoteOptions,
+  type NoteReferenceOption,
 } from "@/components/visit-notes-floating";
+import { ClinicalFlagsBar } from "@/components/clinical/clinical-flags-bar";
 
 export interface HeaderDepartmentOption {
   id: string;
@@ -70,6 +74,9 @@ export interface ConsultationPatientHeaderStripProps {
   // Visit presence
   visitId?: string;
 
+  // Clinical flags (shown in Triage & Consultation; omitted in Billing)
+  showClinicalFlags?: boolean;
+
   // Actions slot (e.g. Vitals & Orders in consultation; Preview in billing)
   actions?: React.ReactNode;
 
@@ -79,17 +86,19 @@ export interface ConsultationPatientHeaderStripProps {
 
   // Notes dropdown
   notes?: any[];
-  noteTypes?: Array<"BILLING" | "FORMS" | "CONSULTATION" | "ADMIN" | "PUBLIC">;
+  noteTypes?: Array<"BILLING" | "FORMS" | "CONSULTATION" | "ADMIN" | "PUBLIC" | "CORRECTION">;
   allowedDisplayTypes?: string[];
   unreadNotesCount?: number;
   notesTitle?: string;
   firstVisitDepartmentId?: string;
   noteDepartments?: VisitDepartmentOption[];
+  noteReferenceOptions?: NoteReferenceOption[];
   isTerminalVisit?: boolean;
   onAddNote?: (
     noteType: string,
     content: string,
     visitDepartmentId?: string,
+    options?: AddNoteOptions,
   ) => Promise<void>;
   onMarkNotesViewed?: (
     noteId?: string,
@@ -120,6 +129,7 @@ export function ConsultationPatientHeaderStrip({
   insuranceReadOnly = false,
   addingVisitInsurance = false,
   visitId,
+  showClinicalFlags = false,
   actions,
   onToggleHistory,
   historyOpen = false,
@@ -130,6 +140,7 @@ export function ConsultationPatientHeaderStrip({
   notesTitle = "Visit Notes",
   firstVisitDepartmentId,
   noteDepartments,
+  noteReferenceOptions,
   isTerminalVisit = false,
   onAddNote,
   onMarkNotesViewed,
@@ -138,6 +149,7 @@ export function ConsultationPatientHeaderStrip({
   const patientHoverPin = useHoverPin({ graceMs: 180 });
   const notesHoverPin = useHoverPin({ graceMs: 180 });
   const [addNoteDialogOpen, setAddNoteDialogOpen] = useState(false);
+  const [openFlagCounter, setOpenFlagCounter] = useState(0);
 
   // Auto-open unread dedicated notes until they are marked as read
   useEffect(() => {
@@ -147,10 +159,10 @@ export function ConsultationPatientHeaderStrip({
   }, [unreadNotesCount]);
 
   return (
+    <div className={cn("flex flex-col items-center gap-1.5 w-full", className)}>
     <div
       className={cn(
-        "flex items-center justify-between gap-2 sm:gap-2.5 min-h-9 w-fit max-w-full mx-auto rounded-xl border border-border/70 bg-card/90 backdrop-blur-md px-2.5 py-1 shadow-sm overflow-x-auto scrollbar-none",
-        className
+        "flex items-center justify-between gap-2 sm:gap-2.5 min-h-9 w-fit max-w-full mx-auto rounded-xl border border-border/70 bg-card/90 backdrop-blur-md px-2.5 py-1 shadow-sm overflow-x-auto scrollbar-none"
       )}
     >
       {/* Left: Patient Name • Age/Gender • Insurance Acronym (Hover to preview, Click to pin) */}
@@ -220,6 +232,24 @@ export function ConsultationPatientHeaderStrip({
               readOnly={insuranceReadOnly}
               addingVisitInsurance={addingVisitInsurance}
             />
+            {showClinicalFlags && patient?.id && (
+              <div className="border-t border-border/60 bg-muted/25 px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-muted-foreground inline-flex items-center gap-1.5">
+                  <Flag className="h-3 w-3 text-primary" />
+                  Clinical Flags
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    patientHoverPin.close();
+                    setOpenFlagCounter((c) => c + 1);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-background hover:bg-muted px-2.5 py-1 text-[11px] font-medium text-foreground transition cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" /> Add Flag
+                </button>
+              </div>
+            )}
           </PopoverContent>
         </Popover>
 
@@ -489,6 +519,7 @@ export function ConsultationPatientHeaderStrip({
                 visitId={visitId}
                 visitDepartmentId={firstVisitDepartmentId}
                 visitDepartments={noteDepartments}
+                referenceOptions={noteReferenceOptions}
                 onAddNoteDialogOpenChange={setAddNoteDialogOpen}
                 onAddNote={onAddNote}
                 onMarkAsViewed={onMarkNotesViewed}
@@ -497,6 +528,19 @@ export function ConsultationPatientHeaderStrip({
           </Popover>
         )}
       </div>
+    </div>
+    {showClinicalFlags && patient?.id && (
+      <ClinicalFlagsBar
+        patientId={String(patient.id)}
+        visitId={visitId}
+        patientSex={patient?.gender}
+        departmentName={departmentName || activeDepartmentName}
+        compact
+        hideAddButton
+        externalOpenRequest={openFlagCounter}
+        className="justify-center"
+      />
+    )}
     </div>
   );
 }

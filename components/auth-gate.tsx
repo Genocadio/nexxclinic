@@ -46,7 +46,11 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
     if (redirectTargetRef.current !== redirectTarget) {
       redirectTargetRef.current = redirectTarget
-      router.replace(redirectTarget)
+      const target = redirectTarget
+      const timer = window.setTimeout(() => {
+        router.replace(target)
+      }, 0)
+      return () => window.clearTimeout(timer)
     }
   }, [canAccessAdmin, isAdminRoute, isAuthenticated, isLoading, isPublicRoute, pathname, roles, router])
 

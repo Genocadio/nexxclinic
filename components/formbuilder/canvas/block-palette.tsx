@@ -64,6 +64,7 @@ export const PALETTE_GROUPS: {
       { type: "medication_full", label: "Full Medication", icon: "💊" },
       { type: "medication_mini", label: "Quick Medication", icon: "💉" },
       { type: "lab_record", label: "Lab Record", icon: "🧪" },
+      { type: "orders_listener", label: "Orders Listener", icon: "📋" },
       { type: "product_listener", label: "Product Listener", icon: "🔗" },
       { type: "symptom_listener", label: "Symptoms Listener", icon: "🩺" },
     ],

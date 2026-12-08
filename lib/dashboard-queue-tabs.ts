@@ -8,6 +8,7 @@ interface DashboardRoleFlags {
   hasNurseRole: boolean
   hasFinanceRole: boolean
   hasClinicianOrDoctorRole: boolean
+  hasLabRole?: boolean
 }
 
 export function getDashboardQueueTabs({
@@ -15,6 +16,7 @@ export function getDashboardQueueTabs({
   hasNurseRole,
   hasFinanceRole,
   hasClinicianOrDoctorRole,
+  hasLabRole = false,
 }: DashboardRoleFlags): DashboardQueueTab[] {
   const tabs: DashboardQueueTab[] = []
 
@@ -23,11 +25,13 @@ export function getDashboardQueueTabs({
       { id: "all", label: "All Active" },
       { id: "TRIAGE", label: "Waiting Triage" },
     )
+  } else if (hasLabRole) {
+    tabs.push({ id: "all", label: "All Active" })
   }
 
-  if (hasClinicianOrDoctorRole) {
+  if (hasClinicianOrDoctorRole || hasLabRole) {
     tabs.push(
-      { id: "NEEDS_ME", label: "Needs Me" },
+      { id: "NEEDS_ME", label: hasLabRole ? "Needs Care" : "Needs Me" },
       { id: "IN_CARE", label: "In Care" },
     )
   }
@@ -36,7 +40,7 @@ export function getDashboardQueueTabs({
     if (!hasReceptionistRole) {
       tabs.push({ id: "TRIAGE", label: "Triage" })
     }
-    if (!hasClinicianOrDoctorRole) {
+    if (!hasClinicianOrDoctorRole && !hasLabRole) {
       tabs.push({ id: "IN_PROGRESS", label: "In Progress" })
     }
   }
@@ -48,7 +52,7 @@ export function getDashboardQueueTabs({
     )
   }
 
-  if (hasClinicianOrDoctorRole) {
+  if (hasClinicianOrDoctorRole || hasLabRole) {
     tabs.push({ id: "ON_HOLD", label: "On Hold" })
   }
 
@@ -56,6 +60,6 @@ export function getDashboardQueueTabs({
     tabs.push({ id: "all", label: "All Active" })
   }
 
-  tabs.push({ id: "COMPLETED", label: "Discharged" })
+  tabs.push({ id: "COMPLETED", label: hasLabRole ? "Completed" : "Discharged" })
   return tabs
 }

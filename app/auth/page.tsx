@@ -23,8 +23,8 @@ import { getClinicDisplayName, getClinicLogoUrl } from "@/lib/clinic-profile";
 import {
   sanitizeEmailInput,
   sanitizeEmailOrPhoneInput,
-  sanitizePhoneInput,
 } from "@/lib/validation-utils";
+import { PhoneInputWithCountry } from "@/components/ui/phone-input-with-country";
 
 /* ---- validation schemas ------------------------------------------------ */
 import {
@@ -387,13 +387,17 @@ useEffect(() => {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-800 dark:text-slate-200 mb-1.5">Phone Number</label>
-                  <Input
-                    {...registerForm.register("phone")}
-                    onChange={(e) => registerForm.setValue("phone", sanitizePhoneInput(e.target.value))}
-                    type="tel"
+                  <PhoneInputWithCountry
+                    value={registerForm.watch("phone") || ""}
+                    onChange={(val) =>
+                      registerForm.setValue("phone", val, {
+                        shouldDirty: true,
+                        shouldValidate: true,
+                      })
+                    }
                     disabled={isLoadingForm}
-                    placeholder="+256701234567 or 0712345678"
-                    className={`${baseInputClass} ${registerErrors.phone ? errorInputClass : ""}`}
+                    inputClassName={`${baseInputClass} ${registerErrors.phone ? errorInputClass : ""}`}
+                    aria-label="Phone Number"
                   />
                   <FieldError message={registerErrors.phone?.message} />
                   <p className="mt-1 text-xs text-muted-foreground">At least one contact method required</p>

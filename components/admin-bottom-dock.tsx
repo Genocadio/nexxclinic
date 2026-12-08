@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react'
 import { usePathname, useRouter } from '@/lib/navigation'
-import { LayoutDashboard, Building2, Package, ShieldCheck, Users, BadgeInfo, Settings, BarChart3 } from 'lucide-react'
+import { LayoutDashboard, Building2, Package, ShieldCheck, Users, BadgeInfo, Settings, FlaskConical } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/lib/auth-context'
@@ -13,6 +13,7 @@ const adminDockItems = [
   { label: 'Clinic Profile', path: '/admin/clinic-profile', icon: BadgeInfo },
   { label: 'Departments', path: '/admin/departments', icon: Building2 },
   { label: 'Products', path: '/admin/products', icon: Package },
+  { label: 'Laboratory', path: '/admin/lab', icon: FlaskConical },
   { label: 'Insurances', path: '/admin/insurances', icon: ShieldCheck },
   { label: 'Users', path: '/admin/users', icon: Users },
   { label: 'Settings', path: '/admin/settings', icon: Settings },

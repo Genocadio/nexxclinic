@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef } from "react";
 import { CheckCircle2 } from "lucide-react";
+import { IntelDatePicker } from "@/components/ui/intel-date-picker";
 import type { InlineAnswerField } from "@/lib/formbuilder-storage";
 import { INLINE_WIDTH } from "./utils";
 
@@ -190,11 +191,10 @@ export function AnswerInlineField({
 
   if (field.fieldType === "date") {
     return (
-      <input
-        type="date"
-        className={`${base} inline-block`}
+      <IntelDatePicker
+        className="inline-block w-44"
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={onChange}
       />
     );
   }

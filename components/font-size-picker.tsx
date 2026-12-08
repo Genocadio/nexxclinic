@@ -123,12 +123,14 @@ const SIZE_OPTIONS: SizeOption[] = [
 interface FontSizePickerProps {
   onApplied?: () => void
   showApplyButton?: boolean
+  showPreview?: boolean
   className?: string
 }
 
 export function FontSizePicker({
   onApplied,
   showApplyButton = true,
+  showPreview = true,
   className,
 }: FontSizePickerProps) {
   const { fontSize, previewSize, setPreview, applyFontSize, resetPreview, isLoading } =
@@ -183,10 +185,10 @@ export function FontSizePicker({
               )}
             >
               {/* Header: Option Name + Tag + Check Indicator */}
-              <div className="flex items-start justify-between gap-[6px] mb-[8px]">
+              <div className={cn("flex items-start justify-between gap-[6px]", showPreview && "mb-[8px]")}>
                 <div className="min-w-0">
                   <div className="flex items-center gap-[6px] flex-wrap">
-                    <span className="font-semibold text-foreground text-[14px] leading-tight">
+                    <span className="font-semibold text-foreground text-[13px] leading-tight">
                       {opt.name}
                     </span>
                     {opt.tag && (
@@ -195,7 +197,7 @@ export function FontSizePicker({
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-muted-foreground mt-[2px] leading-[15px] line-clamp-2">
+                  <p className="text-[11px] text-muted-foreground mt-[2px] leading-[15px] line-clamp-1">
                     {opt.description}
                   </p>
                 </div>
@@ -212,7 +214,9 @@ export function FontSizePicker({
                 </div>
               </div>
 
-              {/* Component Preview Simulation Box — Fixed to that specific option's actual scale */}
+              {showPreview && (
+                <>
+                  {/* Component Preview Simulation Box — Fixed to that specific option's actual scale */}
               <div
                 style={{ padding: s.cardPadding }}
                 className="mt-[8px] rounded-[12px] bg-background/95 dark:bg-slate-950/70 border border-border/60 space-y-[8px] overflow-hidden"
@@ -305,6 +309,8 @@ export function FontSizePicker({
                   </span>
                 )}
               </div>
+                </>
+              )}
             </div>
           )
         })}

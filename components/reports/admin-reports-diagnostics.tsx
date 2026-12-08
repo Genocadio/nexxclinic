@@ -684,97 +684,52 @@ export function AdminReportsDiagnostics({
 
   return (
     <div className="space-y-3">
-      {/* KPI Cards / Header Highlights */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-card/70 border border-border/70 rounded-2xl p-4 shadow-sm backdrop-blur-md">
-          <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
-            <span>Total Diagnostic Encounters</span>
-            <Activity className="h-4 w-4 text-primary" />
+      {/* Top-Center Sticky Single-Row Control Toolbar */}
+      <div className="sticky top-0 z-30 w-full flex justify-center pointer-events-none">
+        <div className="pointer-events-auto inline-flex items-center gap-1.5 sm:gap-2 bg-card/90 border border-border/70 rounded-2xl px-2.5 py-1.5 shadow-sm backdrop-blur-xl max-w-full min-w-0">
+          {/* Left: Compact Summary Badge (hidden on mobile when search is expanded) */}
+          <div className={cn("flex items-center gap-1.5 min-w-0 shrink-0", (isSearchExpanded || searchQuery) && "hidden md:flex")}>
+            <Badge variant="outline" className="text-[11px] bg-muted/40 font-mono shrink-0 gap-1.5 py-1 px-2">
+              <Info className="h-3 w-3 text-muted-foreground/70 shrink-0" />
+              <span>
+                {groupByVisit
+                  ? `${searchedVisitGroups.length} visits · ${filteredRecords.length} entries`
+                  : `${searchedRows.length} conditions · ${columnTotals.grandTotal} cases`}
+              </span>
+            </Badge>
           </div>
-          <div className="text-2xl font-bold tracking-tight text-foreground mt-2">
-            {rawRecords.length}
-          </div>
-          <p className="text-[11px] text-muted-foreground mt-1">
-            Recorded in selected period & filters
-          </p>
-        </div>
 
-        <div className="bg-card/70 border border-border/70 rounded-2xl p-4 shadow-sm backdrop-blur-md">
-          <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
-            <span>Report Rows (Grouped)</span>
-            <Stethoscope className="h-4 w-4 text-emerald-500" />
-          </div>
-          <div className="text-2xl font-bold tracking-tight text-foreground mt-2">
-            {aggregatedData.length}
-          </div>
-          <p className="text-[11px] text-muted-foreground mt-1">
-            {diseaseGroups.length > 0
-              ? `${diseaseGroups.length} combined disease group${diseaseGroups.length > 1 ? "s" : ""} active`
-              : "No custom groups defined"}
-          </p>
-        </div>
-
-        <div className="bg-card/70 border border-border/70 rounded-2xl p-4 shadow-sm backdrop-blur-md">
-          <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
-            <span>Top Condition / Group</span>
-            <Sparkles className="h-4 w-4 text-amber-500" />
-          </div>
-          <div className="text-sm font-bold truncate text-foreground mt-2" title={aggregatedData[0]?.diseaseName || "None"}>
-            {aggregatedData[0]?.diseaseName || "None recorded"}
-          </div>
-          <p className="text-[11px] text-muted-foreground mt-1">
-            {aggregatedData[0] ? `${aggregatedData[0].totalCases} cases (${Math.round((aggregatedData[0].totalCases / (columnTotals.grandTotal || 1)) * 100)}%)` : "—"}
-          </p>
-        </div>
-
-        <div className="bg-card/70 border border-border/70 rounded-2xl p-4 shadow-sm backdrop-blur-md">
-          <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
-            <span>Active Age Brackets</span>
-            <SlidersHorizontal className="h-4 w-4 text-blue-500" />
-          </div>
-          <div className="text-2xl font-bold tracking-tight text-foreground mt-2">
-            {ageBrackets.length} Ranges
-          </div>
-          <p className="text-[11px] text-muted-foreground mt-1 flex items-center justify-between">
-            <span className="truncate">{ageBrackets.map((b) => b.label).join(", ")}</span>
-          </p>
-        </div>
-      </div>
-
-      {/* Control Toolbar */}
-      <div className="bg-card/70 border border-border/70 rounded-2xl p-3 sm:p-4 shadow-sm backdrop-blur-md space-y-3">
-        {/* Row 1: Expandable Search + View & Diagnosis Filters + Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-2.5">
-          {/* Inline search on larger screens; expand from an icon on small screens. */}
-          <div className="flex items-center shrink-0">
-            <div
-              className={cn(
-                "relative flex items-center transition-all duration-200 ease-in-out w-[min(14rem,calc(100vw-2rem))] sm:w-64 shrink-0",
-                !isSearchExpanded && !searchQuery && "hidden sm:flex"
-              )}
-            >
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
-              <Input
-                ref={searchInputRef}
-                type="text"
-                autoFocus={isSearchExpanded}
-                placeholder="Search diseases, visits, codes..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    setSearchQuery("")
-                    setIsSearchExpanded(false)
-                  }
-                }}
-                onBlur={() => {
-                  if (!searchQuery.trim()) {
-                    setIsSearchExpanded(false)
-                  }
-                }}
-                className="pl-8 pr-7 h-8 sm:h-9 text-xs rounded-xl bg-background/80 border-border/70 w-full focus-visible:ring-1"
-              />
-              {(isSearchExpanded || searchQuery) && (
+          {/* Right: Strictly Single-Row Controls */}
+          <div
+            className={cn(
+              "flex items-center gap-1 sm:gap-1.5 min-w-0 overflow-x-auto no-scrollbar",
+              (isSearchExpanded || searchQuery) && "flex-1 md:flex-initial justify-end"
+            )}
+          >
+            {/* Expandable Icon-Only Search Control */}
+            {isSearchExpanded || searchQuery ? (
+              <div className="relative flex items-center transition-all duration-200 ease-in-out flex-1 md:w-52 lg:w-60 min-w-0 shrink-0">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
+                <Input
+                  ref={searchInputRef}
+                  type="text"
+                  autoFocus
+                  placeholder="Search diseases, visits, codes..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setSearchQuery("")
+                      setIsSearchExpanded(false)
+                    }
+                  }}
+                  onBlur={() => {
+                    if (!searchQuery.trim()) {
+                      setIsSearchExpanded(false)
+                    }
+                  }}
+                  className="pl-8 pr-7 h-8 text-xs rounded-xl bg-background/80 border-border/70 w-full focus-visible:ring-1"
+                />
                 <button
                   type="button"
                   onMouseDown={(e) => {
@@ -782,235 +737,256 @@ export function AdminReportsDiagnostics({
                     setSearchQuery("")
                     setIsSearchExpanded(false)
                   }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded-md hover:bg-muted/60 transition-colors"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded-md hover:bg-muted/60 transition-colors cursor-pointer"
                   title="Close search"
                   aria-label="Clear search"
                 >
                   <X className="h-3 w-3" />
                 </button>
-              )}
-            </div>
-            {!isSearchExpanded && !searchQuery && (
-              <div className="sm:hidden">
+              </div>
+            ) : (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={() => {
+                      setIsSearchExpanded(true)
+                      setTimeout(() => searchInputRef.current?.focus(), 50)
+                    }}
+                    className="h-8 w-8 rounded-xl border-border/70 text-foreground hover:bg-muted/80 shrink-0 cursor-pointer"
+                    aria-label="Search diseases, visits or codes"
+                  >
+                    <Search className="h-3.5 w-3.5 text-muted-foreground" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Search diseases, visits, or codes</TooltipContent>
+              </Tooltip>
+            )}
+
+            {/* Controls hidden on narrow mobile while search input is expanded */}
+            <div className={cn("flex items-center gap-1 sm:gap-1.5 shrink-0", (isSearchExpanded || searchQuery) && "hidden md:flex")}>
+              {/* By Condition / By Visit */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant={groupByVisit ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => onGroupByVisitChange(!groupByVisit)}
+                    className="group h-8 px-2 xl:px-2.5 rounded-xl border-border/70 text-xs font-medium whitespace-nowrap shrink-0 gap-0 hover:gap-1.5 xl:gap-1.5 transition-all"
+                    aria-label={groupByVisit ? "Group by visit" : "By condition"}
+                    aria-pressed={groupByVisit}
+                  >
+                    {groupByVisit ? (
+                      <Calendar className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <Stethoscope className="h-3.5 w-3.5 text-primary shrink-0" />
+                    )}
+                    <span className="max-w-0 opacity-0 overflow-hidden group-hover:max-w-[100px] group-hover:opacity-100 xl:max-w-[100px] xl:opacity-100 transition-all duration-200">
+                      {groupByVisit ? "By Visit" : "By Condition"}
+                    </span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  {groupByVisit ? "Switch to By Condition" : "Switch to Group by Visit"}
+                </TooltipContent>
+              </Tooltip>
+
+              {/* Diagnosis Type Segmented Control */}
+              <div className="inline-flex items-center bg-muted/40 p-0.5 rounded-xl border border-border/50 shrink-0">
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
-                      variant="outline"
+                      variant={diagnosisTypeFilter === "FINAL_ONLY" ? "default" : "ghost"}
                       size="sm"
-                      onClick={() => {
-                        setIsSearchExpanded(true)
-                        setTimeout(() => searchInputRef.current?.focus(), 50)
-                      }}
-                      className="h-8 sm:h-9 w-8 sm:w-9 p-0 rounded-xl border-border/70 hover:bg-muted/80 text-muted-foreground hover:text-foreground shrink-0"
-                      aria-label="Search diagnoses"
+                      onClick={() => setDiagnosisTypeFilter("FINAL_ONLY")}
+                      aria-label="Final diagnoses only"
+                      aria-pressed={diagnosisTypeFilter === "FINAL_ONLY"}
+                      className="group rounded-lg h-7 px-2 xl:px-2.5 text-xs font-medium whitespace-nowrap gap-0 hover:gap-1.5 xl:gap-1.5 transition-all"
                     >
-                      <Search className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span className="max-w-0 opacity-0 overflow-hidden group-hover:max-w-[90px] group-hover:opacity-100 xl:max-w-[90px] xl:opacity-100 transition-all duration-200">
+                        Final Only
+                      </span>
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent side="bottom">Search diseases, codes or visits</TooltipContent>
+                  <TooltipContent side="bottom">Final Diagnoses Only</TooltipContent>
+                </Tooltip>
+
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant={diagnosisTypeFilter === "ALL" ? "default" : "ghost"}
+                      size="sm"
+                      onClick={() => setDiagnosisTypeFilter("ALL")}
+                      aria-label="Hypothesis and final diagnoses"
+                      aria-pressed={diagnosisTypeFilter === "ALL"}
+                      className="group rounded-lg h-7 px-2 xl:px-2.5 text-xs font-medium whitespace-nowrap gap-0 hover:gap-1.5 xl:gap-1.5 transition-all"
+                    >
+                      <Activity className="h-3.5 w-3.5 shrink-0" />
+                      <span className="max-w-0 opacity-0 overflow-hidden group-hover:max-w-[115px] group-hover:opacity-100 xl:max-w-[115px] xl:opacity-100 transition-all duration-200">
+                        Hypothesis + Final
+                      </span>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">Hypothesis + Final Diagnoses</TooltipContent>
                 </Tooltip>
               </div>
-            )}
-          </div>
 
-          {/* Filter Toggles & Action Buttons Container (Wrapping gracefully, no overflow) */}
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant={groupByVisit ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => onGroupByVisitChange(!groupByVisit)}
-                  className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl border-border/70 gap-1.5 text-xs font-medium whitespace-nowrap shrink-0"
-                  aria-label={groupByVisit ? "Group by visit" : "Group by condition"}
-                  aria-pressed={groupByVisit}
-                >
-                  {groupByVisit ? (
-                    <>
-                      <Calendar className="h-3.5 w-3.5 text-primary shrink-0" />
-                      <span className="hidden sm:inline">Group by Visit</span>
-                    </>
-                  ) : (
-                    <>
-                      <Stethoscope className="h-3.5 w-3.5 text-primary shrink-0" />
-                      <span className="hidden sm:inline">By Condition</span>
-                    </>
-                  )}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                {groupByVisit ? "Switch to conditions" : "Group results by visit"}
-              </TooltipContent>
-            </Tooltip>
-
-            {/* Diagnosis Type Segmented Control */}
-            <div className="inline-flex items-center bg-muted/40 p-0.5 sm:p-1 rounded-xl border border-border/50 shrink-0">
-              <Button
-                variant={diagnosisTypeFilter === "FINAL_ONLY" ? "default" : "ghost"}
-                size="sm"
-                onClick={() => setDiagnosisTypeFilter("FINAL_ONLY")}
-                title="Show final confirmed diagnoses only"
-                aria-label="Show final confirmed diagnoses only"
-                aria-pressed={diagnosisTypeFilter === "FINAL_ONLY"}
-                className="rounded-lg h-7 sm:h-8 px-2 sm:px-2.5 text-xs font-medium whitespace-nowrap"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5 sm:hidden" />
-                <span className="hidden sm:inline">Final Diagnoses Only</span>
-              </Button>
-              <Button
-                variant={diagnosisTypeFilter === "ALL" ? "default" : "ghost"}
-                size="sm"
-                onClick={() => setDiagnosisTypeFilter("ALL")}
-                title="Include preliminary hypothesis and final diagnoses"
-                aria-label="Include preliminary and final diagnoses"
-                aria-pressed={diagnosisTypeFilter === "ALL"}
-                className="rounded-lg h-7 sm:h-8 px-2 sm:px-2.5 text-xs font-medium whitespace-nowrap"
-              >
-                <Activity className="h-3.5 w-3.5 sm:hidden" />
-                <span className="hidden sm:inline">Hypothesis + Final</span>
-              </Button>
-            </div>
-
-            {/* Actions: Groups, Age Brackets & CSV Export */}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsManageGroupsModalOpen(true)}
-                  className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl border-border/70 gap-1.5 text-xs font-medium whitespace-nowrap shrink-0"
-                  aria-label="Manage disease groups"
-                >
-                  <Layers className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-indigo-500 shrink-0" />
-                  <span className="hidden sm:inline">Disease Groups</span>
-                  {diseaseGroups.length > 0 && (
-                    <Badge variant="secondary" className="px-1.5 py-0 text-[10px] bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
-                      {diseaseGroups.length}
-                    </Badge>
-                  )}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Manage Disease Groups</TooltipContent>
-            </Tooltip>
-
-            {!groupByVisit && (
+              {/* Disease Groups */}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={handleOpenBracketModal}
-                    className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl border-border/70 gap-1.5 text-xs font-medium whitespace-nowrap shrink-0"
-                    aria-label="Configure age ranges"
+                    onClick={() => setIsManageGroupsModalOpen(true)}
+                    className="group h-8 px-2 xl:px-2.5 rounded-xl border-border/70 text-xs font-medium whitespace-nowrap shrink-0 gap-1 transition-all"
+                    aria-label="Manage disease groups"
                   >
-                    <SlidersHorizontal className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-primary shrink-0" />
-                    <span className="hidden sm:inline">Configure Age Ranges</span>
-                    <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-                      {ageBrackets.length}
-                    </Badge>
+                    <Layers className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
+                    <span className="max-w-0 opacity-0 overflow-hidden group-hover:max-w-[100px] group-hover:opacity-100 xl:max-w-[100px] xl:opacity-100 transition-all duration-200">
+                      Groups
+                    </span>
+                    {diseaseGroups.length > 0 && (
+                      <Badge variant="secondary" className="px-1 py-0 text-[10px] bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                        {diseaseGroups.length}
+                      </Badge>
+                    )}
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom">Configure Demographic Age Ranges</TooltipContent>
+                <TooltipContent side="bottom">Manage Disease Groups</TooltipContent>
               </Tooltip>
-            )}
 
-            {/* Download Button (Icon-only with Tooltip) */}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={handleExportCsv}
-                  disabled={groupByVisit ? searchedVisitGroups.length === 0 : searchedRows.length === 0}
-                  className="h-8 sm:h-9 w-8 sm:w-9 rounded-xl border-border/70 text-foreground hover:bg-muted/80 hover:border-emerald-500/40 hover:text-emerald-600 shrink-0 transition-colors"
-                  aria-label="Export CSV"
-                >
-                  <Download className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-600 shrink-0" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Export CSV</TooltipContent>
-            </Tooltip>
+              {/* Configure Age Ranges */}
+              {!groupByVisit && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleOpenBracketModal}
+                      className="group h-8 px-2 xl:px-2.5 rounded-xl border-border/70 text-xs font-medium whitespace-nowrap shrink-0 gap-1 transition-all"
+                      aria-label="Configure age ranges"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-primary shrink-0" />
+                      <span className="max-w-0 opacity-0 overflow-hidden group-hover:max-w-[90px] group-hover:opacity-100 xl:max-w-[90px] xl:opacity-100 transition-all duration-200">
+                        Age Ranges
+                      </span>
+                      <Badge variant="secondary" className="px-1 py-0 text-[10px]">
+                        {ageBrackets.length}
+                      </Badge>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">Configure Demographic Age Ranges</TooltipContent>
+                </Tooltip>
+              )}
+
+              {/* Toggle Correlated Symptoms (single-row pill) */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant={showSymptoms ? "secondary" : "outline"}
+                    size="sm"
+                    onClick={() => setShowSymptoms(!showSymptoms)}
+                    aria-label="Toggle correlated symptoms"
+                    aria-pressed={showSymptoms}
+                    className={cn(
+                      "group h-8 px-2 xl:px-2.5 rounded-xl border-border/70 text-xs font-medium whitespace-nowrap shrink-0 gap-0 hover:gap-1.5 xl:gap-1.5 transition-all",
+                      showSymptoms && "border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                    )}
+                  >
+                    <Stethoscope className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                    <span className="max-w-0 opacity-0 overflow-hidden group-hover:max-w-[80px] group-hover:opacity-100 xl:max-w-[80px] xl:opacity-100 transition-all duration-200">
+                      Symptoms
+                    </span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  {showSymptoms ? "Hide Correlated Symptoms" : "Show Correlated Symptoms"}
+                </TooltipContent>
+              </Tooltip>
+
+              {/* Toggle Prescribed Medications (single-row pill) */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant={showMedications ? "secondary" : "outline"}
+                    size="sm"
+                    onClick={() => setShowMedications(!showMedications)}
+                    aria-label="Toggle prescribed medications"
+                    aria-pressed={showMedications}
+                    className={cn(
+                      "group h-8 px-2 xl:px-2.5 rounded-xl border-border/70 text-xs font-medium whitespace-nowrap shrink-0 gap-0 hover:gap-1.5 xl:gap-1.5 transition-all",
+                      showMedications && "border-indigo-500/50 bg-indigo-500/15 text-indigo-700 dark:text-indigo-300"
+                    )}
+                  >
+                    <Pill className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
+                    <span className="max-w-0 opacity-0 overflow-hidden group-hover:max-w-[90px] group-hover:opacity-100 xl:max-w-[90px] xl:opacity-100 transition-all duration-200">
+                      Medications
+                    </span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  {showMedications ? "Hide Prescribed Medications" : "Show Prescribed Medications"}
+                </TooltipContent>
+              </Tooltip>
+
+              {/* Export CSV */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={handleExportCsv}
+                    disabled={groupByVisit ? searchedVisitGroups.length === 0 : searchedRows.length === 0}
+                    className="h-8 w-8 rounded-xl border-border/70 text-foreground hover:bg-muted/80 hover:border-emerald-500/40 hover:text-emerald-600 shrink-0 transition-colors"
+                    aria-label="Export CSV"
+                  >
+                    <Download className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Export CSV</TooltipContent>
+              </Tooltip>
+            </div>
           </div>
         </div>
-
-        {/* Second Row: Toggles for Matching Symptoms & Medications */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-border/40">
-          <div className="flex flex-wrap items-center gap-6">
-            <div className="flex items-center space-x-2">
-              <Switch
-                id="toggle-symptoms"
-                checked={showSymptoms}
-                onCheckedChange={setShowSymptoms}
-              />
-              <Label
-                htmlFor="toggle-symptoms"
-                className="text-xs font-medium cursor-pointer flex items-center gap-1.5 text-foreground"
-              >
-                <Stethoscope className="h-3.5 w-3.5 text-amber-500" />
-                Show Correlated Symptoms
-              </Label>
-            </div>
-
-            <div className="flex items-center space-x-2">
-              <Switch
-                id="toggle-medications"
-                checked={showMedications}
-                onCheckedChange={setShowMedications}
-              />
-              <Label
-                htmlFor="toggle-medications"
-                className="text-xs font-medium cursor-pointer flex items-center gap-1.5 text-foreground"
-              >
-                <Pill className="h-3.5 w-3.5 text-indigo-500" />
-                Show Prescribed Medications
-              </Label>
-            </div>
-          </div>
-
-          <div className="text-xs text-muted-foreground flex items-center gap-1.5">
-            <Info className="h-3.5 w-3.5 text-muted-foreground/70" />
-            {groupByVisit
-              ? `Showing ${searchedVisitGroups.length} visits / ${filteredRecords.length} diagnostic entries`
-              : `Showing ${searchedRows.length} conditions / ${columnTotals.grandTotal} cases`}
-          </div>
-        </div>
-
-        {/* Interactive Group Creation Bar (Appears when user checks rows in Disease Mode) */}
-        {!groupByVisit && selectedItemKeys.size > 0 && (
-          <div className="p-2.5 sm:p-3 rounded-xl bg-primary/10 border border-primary/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 animate-in fade-in slide-in-from-top-1 duration-200">
-            <div className="flex items-center gap-2 min-w-0">
-              <Badge variant="default" className="text-xs h-6 px-2 font-bold bg-primary text-primary-foreground shrink-0">
-                {selectedItemKeys.size} Selected
-              </Badge>
-              <span className="text-xs font-medium text-foreground truncate sm:whitespace-normal">
-                Combine selected diseases (e.g. Myopia, Hypermetropia, Astigmatism) into one report row.
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <Button
-                size="sm"
-                onClick={handleOpenCreateGroup}
-                disabled={selectedItemKeys.size < 2}
-                className="h-8 rounded-lg text-xs font-medium gap-1.5 bg-primary text-primary-foreground shadow-xs whitespace-nowrap"
-              >
-                <FolderPlus className="h-3.5 w-3.5 shrink-0" />
-                <span>Group Selection as One ({selectedItemKeys.size})</span>
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={handleDropSelection}
-                className="h-8 rounded-lg text-xs gap-1 text-muted-foreground hover:text-foreground whitespace-nowrap shrink-0"
-              >
-                <X className="h-3.5 w-3.5 shrink-0" />
-                <span>Drop Selection</span>
-              </Button>
-            </div>
-          </div>
-        )}
       </div>
+
+      {/* Interactive Group Creation Bar (Appears when user checks rows in Disease Mode) */}
+      {!groupByVisit && selectedItemKeys.size > 0 && (
+        <div className="p-2.5 sm:p-3 rounded-xl bg-primary/10 border border-primary/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 animate-in fade-in slide-in-from-top-1 duration-200">
+          <div className="flex items-center gap-2 min-w-0">
+            <Badge variant="default" className="text-xs h-6 px-2 font-bold bg-primary text-primary-foreground shrink-0">
+              {selectedItemKeys.size} Selected
+            </Badge>
+            <span className="text-xs font-medium text-foreground truncate sm:whitespace-normal">
+              Combine selected diseases (e.g. Myopia, Hypermetropia, Astigmatism) into one report row.
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              size="sm"
+              onClick={handleOpenCreateGroup}
+              disabled={selectedItemKeys.size < 2}
+              className="h-8 rounded-lg text-xs font-medium gap-1.5 bg-primary text-primary-foreground shadow-xs whitespace-nowrap"
+            >
+              <FolderPlus className="h-3.5 w-3.5 shrink-0" />
+              <span>Group Selection as One ({selectedItemKeys.size})</span>
+            </Button>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleDropSelection}
+              className="h-8 rounded-lg text-xs gap-1 text-muted-foreground hover:text-foreground whitespace-nowrap shrink-0"
+            >
+              <X className="h-3.5 w-3.5 shrink-0" />
+              <span>Drop Selection</span>
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Main Table: Either Group by Visit Table OR Epidemiological Disease Table */}
       {groupByVisit ? (
@@ -1506,6 +1482,52 @@ export function AdminReportsDiagnostics({
           </div>
         </div>
       )}
+
+      {/* Compact Single-Line Metrics Strip (Below Table) */}
+      <div className="bg-card/65 border border-border/60 rounded-xl px-3 py-2 shadow-xs backdrop-blur-md flex items-center justify-between gap-3 overflow-x-auto no-scrollbar text-xs">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Activity className="h-3.5 w-3.5 text-primary shrink-0" />
+          <span className="text-muted-foreground">Encounters:</span>
+          <span className="font-bold text-foreground tabular-nums">{rawRecords.length}</span>
+        </div>
+
+        <div className="h-3.5 w-px bg-border/60 shrink-0" />
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Stethoscope className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+          <span className="text-muted-foreground">Grouped Rows:</span>
+          <span className="font-bold text-foreground tabular-nums">{aggregatedData.length}</span>
+          {diseaseGroups.length > 0 && (
+            <span className="text-[11px] text-muted-foreground">({diseaseGroups.length} groups)</span>
+          )}
+        </div>
+
+        <div className="h-3.5 w-px bg-border/60 shrink-0" />
+
+        <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+          <Sparkles className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+          <span className="text-muted-foreground">Top:</span>
+          <span className="font-semibold text-foreground truncate max-w-[180px]" title={aggregatedData[0]?.diseaseName || "None recorded"}>
+            {aggregatedData[0]?.diseaseName || "None"}
+          </span>
+          {aggregatedData[0] && (
+            <span className="text-[11px] text-muted-foreground tabular-nums">
+              ({aggregatedData[0].totalCases} · {Math.round((aggregatedData[0].totalCases / (columnTotals.grandTotal || 1)) * 100)}%)
+            </span>
+          )}
+        </div>
+
+        <div className="h-3.5 w-px bg-border/60 shrink-0" />
+
+        <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+          <SlidersHorizontal className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+          <span className="text-muted-foreground">Age Brackets:</span>
+          <span className="font-semibold text-foreground tabular-nums">{ageBrackets.length}</span>
+          <span className="text-[11px] text-muted-foreground truncate max-w-[200px]" title={ageBrackets.map((b) => b.label).join(", ")}>
+            ({ageBrackets.map((b) => b.label).join(", ")})
+          </span>
+        </div>
+      </div>
 
       {/* Modal: Create Disease Group from Selection */}
       <Dialog open={isCreateGroupModalOpen} onOpenChange={setIsCreateGroupModalOpen}>

@@ -1,6 +1,7 @@
 "use client"
 
 import React, { useState, useMemo } from "react"
+import { IntelDatePicker } from "@/components/ui/intel-date-picker"
 import {
   SlidersHorizontal,
   Check,
@@ -496,11 +497,12 @@ export function DashboardFilterCardContent({
         {(ageRange === "dob" || dobFilter) && (
           <div className="flex items-center gap-2 pt-1">
             <div className="relative flex-1">
-              <input
-                type="date"
+              <IntelDatePicker
                 value={dobFilter}
-                onChange={(e) => setDobFilter(e.target.value)}
-                className="w-full px-3 py-1.5 text-xs bg-background border border-border/60 rounded-lg focus:outline-none focus:ring-1 focus:ring-primary"
+                maxYear={new Date().getFullYear()}
+                onChange={setDobFilter}
+                inputClassName="h-8 rounded-lg text-xs"
+                aria-label="Filter by date of birth"
               />
             </div>
             {dobFilter && (
@@ -570,7 +572,7 @@ export function DashboardFilterPopover(props: DashboardFilterCardProps) {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className={`relative inline-flex items-center justify-center h-9 w-9 rounded-full border transition-all duration-150 cursor-pointer shadow-2xs ${
+          className={`relative inline-flex items-center justify-center h-8 w-8 rounded-full border transition-all duration-150 cursor-pointer shadow-2xs shrink-0 ${
             props.activeFilterCount > 0
               ? "bg-primary/10 border-primary/40 text-primary hover:bg-primary/20"
               : "bg-card/80 dark:bg-slate-900/70 border-border/50 text-muted-foreground hover:text-foreground hover:bg-muted/60"
@@ -578,7 +580,7 @@ export function DashboardFilterPopover(props: DashboardFilterCardProps) {
           title="Filter visits (Answers, Gender, Insurance, Age, DOB, Deep Search)"
           aria-label="Filter visits"
         >
-          <SlidersHorizontal className="w-4 h-4" />
+          <SlidersHorizontal className="w-3.5 h-3.5" />
           {props.activeFilterCount > 0 && (
             <span className="absolute -top-1 -right-1 inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-primary text-primary-foreground text-[10px] font-bold shadow-xs ring-2 ring-background">
               {props.activeFilterCount}

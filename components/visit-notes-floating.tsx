@@ -18,6 +18,9 @@ import {
   User,
   List,
   ListOrdered,
+  AlertTriangle,
+  Link2,
+  UserCheck,
 } from "lucide-react";
 import { toast } from "react-toastify";
 import { cn } from "@/lib/utils";
@@ -39,6 +42,7 @@ import {
   isAdminOrManager,
 } from "@/lib/note-utils";
 import { useVisitLiveness } from "@/hooks/use-visit-liveness";
+import { useSearchWorkers } from "@/hooks/workers/hooks";
 import { playNoteNotificationSound } from "@/lib/sound-notifications";
 import {
   Dialog,
@@ -77,12 +81,46 @@ export interface VisitNoteItem {
   };
   createdAt?: string;
   viewed?: boolean;
+  targetUsers?: Array<{
+    id?: string;
+    firstName?: string | null;
+    lastName?: string | null;
+  }> | null;
+  requiresAck?: boolean | null;
+  referenceType?: string | null;
+  referenceId?: string | null;
+  referenceLabel?: string | null;
+}
+
+export interface AddNoteOptions {
+  targetUserIds?: string[];
+  requiresAck?: boolean;
+  referenceType?: string;
+  referenceId?: string;
+  referenceLabel?: string;
+}
+
+export interface NoteReferenceOption {
+  type: string;
+  id: string;
+  label: string;
 }
 
 export interface VisitDepartmentOption {
   id: string;
   name?: string;
   status?: string | null;
+  isBilled?: boolean;
+  billingStatus?: string | null;
+  billing?: {
+    billed?: boolean;
+    billingStatus?: string | null;
+  } | null;
+  processors?: Array<{
+    id?: string;
+    firstName?: string | null;
+    lastName?: string | null;
+  }> | null;
   completedAt?: string | null;
   updatedAt?: string | null;
   createdAt?: string | null;
@@ -97,7 +135,12 @@ export interface VisitNotesFloatingProps {
   noteTypes: string[];
   title?: string;
   allowedDisplayTypes?: string[];
-  onAddNote?: (noteType: string, content: string, visitDepartmentId?: string) => Promise<void>;
+  onAddNote?: (
+    noteType: string,
+    content: string,
+    visitDepartmentId?: string,
+    options?: AddNoteOptions,
+  ) => Promise<void>;
   onMarkAsViewed?: (noteId?: string, visitDepartmentId?: string) => Promise<void>;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -106,6 +149,7 @@ export interface VisitNotesFloatingProps {
   visitId?: string;
   visitDepartmentId?: string;
   visitDepartments?: VisitDepartmentOption[];
+  referenceOptions?: NoteReferenceOption[];
   variant?: "floating" | "dropdown";
 }
 
@@ -140,6 +184,11 @@ const QUICK_TEMPLATES: Record<string, string[]> = {
     "Patient accompanied by caregiver",
     "Follow-up appointment booked",
     "Discharge instructions provided",
+  ],
+  CORRECTION: [
+    "Billing correction requested",
+    "Result / exam entry needs amendment",
+    "Updated after department completion",
   ],
 };
 
@@ -199,6 +248,19 @@ function getNoteTypeConfig(noteType?: string | null) {
         pillInactive: "hover:bg-indigo-50 text-indigo-900 dark:text-indigo-200 dark:hover:bg-indigo-950/40",
         placeholder: "Write forms or orders coordination note...",
       };
+    case "CORRECTION":
+      return {
+        label: "Correction",
+        fullLabel: "Post-Completion Correction",
+        icon: AlertTriangle,
+        badgeClass:
+          "bg-rose-100 text-rose-800 dark:bg-rose-950/80 dark:text-rose-300 border-rose-200 dark:border-rose-800",
+        borderAccent: "border-l-rose-500",
+        cardBg: "bg-rose-50/40 dark:bg-rose-950/20",
+        pillActive: "bg-rose-600 text-white shadow-sm",
+        pillInactive: "hover:bg-rose-50 text-rose-900 dark:text-rose-200 dark:hover:bg-rose-950/40",
+        placeholder: "Describe the correction needed (can be added even after finalisation)...",
+      };
     case "PUBLIC":
     default:
       return {
@@ -255,6 +317,7 @@ export default function VisitNotesFloating({
   visitId,
   visitDepartmentId,
   visitDepartments,
+  referenceOptions,
   variant = "floating",
 }: VisitNotesFloatingProps) {
   const [internalOpen, setInternalOpen] = useState(false);
@@ -274,10 +337,21 @@ export default function VisitNotesFloating({
   );
   const [text, setText] = useState("");
   const [selectedType, setSelectedType] = useState(noteTypes[0] || "PUBLIC");
+  const [requiresAck, setRequiresAck] = useState(true);
+  const [targetWorkerSearch, setTargetWorkerSearch] = useState("");
+  const [selectedTargetUsers, setSelectedTargetUsers] = useState<
+    Array<{ id: string; name: string; roles: string[]; deptIds: string[] }>
+  >([]);
+  const [selectedRefKey, setSelectedRefKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [markingRead, setMarkingRead] = useState(false);
   const [addNoteOpen, setAddNoteOpen] = useState(false);
+  const [recipientOpen, setRecipientOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const { workers: searchedWorkers } = useSearchWorkers({
+    name: targetWorkerSearch.trim(),
+    activeOnly: true,
+  });
 
   const setAddNoteDialogState = (isOpen: boolean) => {
     setAddNoteOpen(isOpen);
@@ -288,6 +362,97 @@ export default function VisitNotesFloating({
     () => (visitDepartments || []).filter((d) => Boolean(d.id)),
     [visitDepartments]
   );
+
+  const getWorkerAccessibleDepts = useCallback(
+    (workerRoles: string[] = [], workerDeptIds: string[] = []) => {
+      if (validDepts.length === 0) return [];
+      const upperRoles = workerRoles.map((r) => String(r).toUpperCase());
+      const isCrossDept = upperRoles.some((r) =>
+        ["ADMIN", "MANAGER", "CLINIC_ADMIN", "FINANCE", "CASHIER"].includes(r)
+      );
+      if (isCrossDept) return validDepts;
+      const deptSet = new Set(workerDeptIds.map(String));
+      return validDepts.filter(
+        (vd) => vd.department?.id && deptSet.has(String(vd.department.id))
+      );
+    },
+    [validDepts]
+  );
+
+  const hasBilledActivity = useMemo(
+    () =>
+      validDepts.some((d) =>
+        Boolean(
+          d.isBilled ||
+            d.billing?.billed ||
+            ["BILLED", "PARTIALLY_BILLED", "BILLING"].includes(
+              String(d.status || d.billingStatus || d.billing?.billingStatus || "").toUpperCase()
+            )
+        )
+      ),
+    [validDepts]
+  );
+
+  const hasOtherProcessorsOnVisit = useMemo(() => {
+    const myId = doctor?.id ? String(doctor.id) : null;
+    for (const d of validDepts) {
+      for (const p of d.processors || []) {
+        if (p?.id && (!myId || String(p.id) !== myId)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }, [validDepts, doctor?.id]);
+
+  const canTargetPersonForCategory = useMemo(() => {
+    const norm = String(selectedType || "PUBLIC").toUpperCase();
+    if (norm === "PUBLIC") return false;
+    if (norm === "BILLING") return hasBilledActivity;
+    return hasOtherProcessorsOnVisit;
+  }, [selectedType, hasBilledActivity, hasOtherProcessorsOnVisit]);
+
+  const eligibleSearchedWorkers = useMemo(() => {
+    const norm = String(selectedType || "PUBLIC").toUpperCase();
+    const myId = doctor?.id ? String(doctor.id) : null;
+    return searchedWorkers
+      .filter((w: any) => !myId || String(w.id) !== myId)
+      .filter((w: any) => !selectedTargetUsers.some((u) => u.id === String(w.id)))
+      .filter((w: any) => {
+        const wRoles = (w.roles || []).map((r: string) => String(r).toUpperCase());
+        if (norm === "BILLING") {
+          return wRoles.some((r: string) =>
+            ["FINANCE", "CASHIER", "ADMIN", "MANAGER", "CLINIC_ADMIN"].includes(r)
+          );
+        }
+        if (norm === "ADMIN") {
+          return wRoles.some((r: string) =>
+            ["ADMIN", "MANAGER", "CLINIC_ADMIN"].includes(r)
+          );
+        }
+        if (norm === "CONSULTATION" || norm === "FORMS" || norm === "CORRECTION") {
+          const isClinicalOrNurse = wRoles.some((r: string) =>
+            ["CLINICIAN", "DOCTOR", "NURSE"].includes(r)
+          );
+          if (!isClinicalOrNurse) return false;
+        }
+        if (validDepts.length === 0) return true;
+        const wDeptIds = (w.departments || []).map((d: any) => String(d.id));
+        return getWorkerAccessibleDepts(wRoles, wDeptIds).length > 0;
+      });
+  }, [searchedWorkers, selectedTargetUsers, selectedType, doctor?.id, validDepts.length, getWorkerAccessibleDepts]);
+
+  const personAccessibleDepts = useMemo(() => {
+    if (selectedTargetUsers.length === 0) return [];
+    const lists = selectedTargetUsers.map((u) =>
+      getWorkerAccessibleDepts(u.roles, u.deptIds)
+    );
+    const first = lists[0] || [];
+    const intersection = first.filter((d) =>
+      lists.every((l) => l.some((x) => x.id === d.id))
+    );
+    return intersection.length > 0 ? intersection : first;
+  }, [selectedTargetUsers, getWorkerAccessibleDepts]);
 
   const deptMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -492,9 +657,38 @@ export default function VisitNotesFloating({
 
     setSubmitting(true);
     broadcastActivity("viewing");
+    const matchedRef = (referenceOptions || []).find(
+      (r) => `${r.type}::${r.id}` === selectedRefKey
+    );
+    const effectiveDeptId =
+      canTargetPersonForCategory &&
+      selectedTargetUsers.length > 0 &&
+      personAccessibleDepts.length >= 1
+        ? personAccessibleDepts.some((d) => d.id === selectedDeptId)
+          ? selectedDeptId
+          : personAccessibleDepts[0].id
+        : selectedDeptId || visitDepartmentId;
+
     try {
-      await onAddNote(selectedType, trimmed, selectedDeptId || visitDepartmentId);
+      await onAddNote(selectedType, trimmed, effectiveDeptId, {
+        targetUserIds: canTargetPersonForCategory
+          ? selectedTargetUsers.map((u) => u.id)
+          : [],
+        requiresAck,
+        ...(matchedRef
+          ? {
+              referenceType: matchedRef.type,
+              referenceId: matchedRef.id,
+              referenceLabel: matchedRef.label,
+            }
+          : {}),
+      });
       setText("");
+      setSelectedTargetUsers([]);
+      setTargetWorkerSearch("");
+      setRecipientOpen(false);
+      setSelectedRefKey("");
+      setRequiresAck(true);
       setAddNoteDialogState(false);
     } catch (error: any) {
       const message = error?.message || "Failed to save note";
@@ -824,6 +1018,58 @@ export default function VisitNotesFloating({
                             </span>
                           )}
                         </span>
+
+                        {/* Optional FYI badge when note does not block */}
+                        {note.requiresAck === false && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-muted/80 text-[10px] font-medium text-muted-foreground border border-border/50">
+                            FYI
+                          </span>
+                        )}
+
+                        {/* Targeted Staff Badge */}
+                        {note.targetUsers && note.targetUsers.length > 0 && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/20 text-[10px] font-medium">
+                            <UserCheck className="h-2.5 w-2.5" />
+                            To:{" "}
+                            {note.targetUsers
+                              .map((u) => [u.firstName, u.lastName].filter(Boolean).join(" ") || "Staff")
+                              .join(", ")}
+                          </span>
+                        )}
+
+                        {/* Structured Reference Chip */}
+                        {note.referenceLabel && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              window.dispatchEvent(
+                                new CustomEvent("focus-note-reference", {
+                                  detail: {
+                                    visitId,
+                                    referenceType: note.referenceType,
+                                    referenceId: note.referenceId,
+                                    referenceLabel: note.referenceLabel,
+                                  },
+                                })
+                              );
+                              if (
+                                note.referenceType === "LAB_ORDER" ||
+                                note.referenceType === "LAB_EXAM"
+                              ) {
+                                window.dispatchEvent(
+                                  new CustomEvent("focus-lab-orders-section", {
+                                    detail: { visitId },
+                                  })
+                                );
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 text-[10px] font-medium hover:bg-cyan-500/20 transition-colors cursor-pointer"
+                            title={`Ref: ${note.referenceLabel}`}
+                          >
+                            <Link2 className="h-2.5 w-2.5" />
+                            {note.referenceLabel}
+                          </button>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1.5">
@@ -924,81 +1170,13 @@ export default function VisitNotesFloating({
               variant === "dropdown" ? "p-2.5" : "p-3"
             )}
           >
-              {/* Category Segmented Pills */}
-              {noteTypes.length > 1 && (
-                <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-none">
-                  {noteTypes.map((type) => {
-                    const cfg = getNoteTypeConfig(type);
-                    const Icon = cfg.icon;
-                    const isSelected = selectedType === type;
-                    return (
-                      <button
-                        key={type}
-                        type="button"
-                        onClick={() => setSelectedType(type)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all shrink-0 ${
-                          isSelected
-                            ? cfg.pillActive
-                            : `bg-muted/70 ${cfg.pillInactive}`
-                        }`}
-                      >
-                        <Icon className="h-3 w-3" />
-                        {cfg.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Department selection (shown when visit has multiple departments) */}
-              {validDepts.length > 1 && (
-                <div className="flex items-center gap-1.5 text-[11px] pt-0.5">
-                  <span className="text-[10px] text-muted-foreground font-medium shrink-0">
-                    Dept:
-                  </span>
-                  <select
-                    value={selectedDeptId}
-                    onChange={(e) => setSelectedDeptId(e.target.value)}
-                    className="h-6 text-[11px] px-2 py-0.5 rounded-md bg-muted/60 text-foreground border border-border/60 focus:outline-none focus:ring-1 focus:ring-primary truncate max-w-[240px]"
-                  >
-                    {validDepts.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.department?.name || d.name || "Department"}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {/* Quick Template Chips */}
-              {currentTemplates && currentTemplates.length > 0 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 scrollbar-none text-[11px]">
-                  <span className="inline-flex items-center text-[10px] text-muted-foreground font-medium shrink-0">
-                    <Sparkles className="h-3 w-3 text-amber-500 mr-0.5" />
-                    Quick:
-                  </span>
-                  {currentTemplates.map((template, idx) => (
-                    <button
-                      key={`tmpl-${idx}`}
-                      type="button"
-                      onClick={() => applyTemplate(template)}
-                      className="px-2 py-0.5 rounded-md bg-muted/60 hover:bg-muted text-foreground/80 hover:text-foreground text-[10px] font-medium border border-border/50 transition-colors whitespace-nowrap shrink-0"
-                      title={template}
-                    >
-                      {template}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* Textarea */}
-              <div className="relative">
+              {/* Minimal Unified Composer */}
+              <div className="relative rounded-xl border border-border/70 bg-muted/25 focus-within:border-primary/40 focus-within:bg-background transition-colors">
                 <Textarea
                   ref={textareaRef}
                   value={text}
                   onChange={(e) => setText(e.target.value)}
                   onKeyDown={(e) => {
-                    // Send on Cmd+Enter or Ctrl+Enter
                     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                       e.preventDefault();
                       if (!submitting && hasDraft) {
@@ -1007,7 +1185,6 @@ export default function VisitNotesFloating({
                       return;
                     }
 
-                    // Auto-continuation for bullet and numbered lists
                     if (e.key !== "Enter" || e.shiftKey) return;
 
                     const textarea = e.currentTarget;
@@ -1046,83 +1223,207 @@ export default function VisitNotesFloating({
                   }}
                   rows={2}
                   placeholder={
-                    hasNotes
-                      ? activeTypeConfig.placeholder
-                      : `Write a note... (⌘↵ to send)`
+                    canTargetPersonForCategory && selectedTargetUsers.length > 0
+                      ? `Note to ${selectedTargetUsers.map((u) => u.name).join(", ")}...`
+                      : activeTypeConfig.placeholder
                   }
-                  className="bg-muted/40 border-border/80 focus-visible:ring-1 focus-visible:ring-primary text-xs resize-none min-h-12 py-1.5 px-2.5"
+                  className="border-0 bg-transparent shadow-none focus-visible:ring-0 text-xs resize-none min-h-12 px-3 pt-2.5 pb-1"
                 />
-              </div>
 
-              {/* Formatting bar & Actions */}
-              <div className="flex items-center justify-between pt-0.5">
-                <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-5 px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
-                    onClick={addBulletPrefix}
-                    title="Insert bullet list item"
-                  >
-                    <List className="h-3 w-3 mr-0.5" />
-                    List
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-5 px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
-                    onClick={addNumberPrefix}
-                    title="Insert numbered list item"
-                  >
-                    <ListOrdered className="h-3 w-3 mr-0.5" />
-                    Numbered
-                  </Button>
-                  <span className="hidden sm:inline text-[10px] text-muted-foreground/60 ml-1">
-                    ⌘↵ to send
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  {hasDraft && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-xs rounded-full text-muted-foreground hover:text-foreground"
-                      onClick={handleClear}
-                      title="Clear draft"
+                {/* Single compact bottom bar: Category first, optional @Person when eligible */}
+                <div className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-1">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                    <select
+                      value={selectedType}
+                      onChange={(e) => {
+                        setSelectedType(e.target.value);
+                        setSelectedTargetUsers([]);
+                        setTargetWorkerSearch("");
+                        setRecipientOpen(false);
+                      }}
+                      className="h-6 px-2.5 rounded-full text-[11px] font-medium bg-background border border-border/70 text-foreground focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
+                      title="Note category"
                     >
-                      <X className="h-3.5 w-3.5 mr-0.5" />
-                      Clear
-                    </Button>
-                  )}
+                      {noteTypes.map((type) => (
+                        <option key={type} value={type}>
+                          {getNoteTypeConfig(type).label}
+                        </option>
+                      ))}
+                    </select>
 
-                  <TooltipProvider delayDuration={2000}>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          type="button"
-                          size="icon"
-                          className="h-7 w-7 rounded-full shrink-0 cursor-pointer disabled:cursor-not-allowed shadow-xs"
-                          onClick={handleAdd}
-                          disabled={!hasDraft || submitting}
-                          aria-label="Send note (⌘↵)"
-                        >
-                          {submitting ? (
-                            <Check className="h-3.5 w-3.5 opacity-60 animate-pulse" />
-                          ) : (
+                    {canTargetPersonForCategory && (
+                      <button
+                        type="button"
+                        onClick={() => setRecipientOpen((o) => !o)}
+                        className={cn(
+                          "inline-flex items-center gap-1 h-6 px-2 rounded-full text-[11px] font-medium border transition-colors cursor-pointer max-w-[170px] truncate",
+                          selectedTargetUsers.length > 0
+                            ? "bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/30"
+                            : "bg-background text-muted-foreground border-border/70 hover:text-foreground"
+                        )}
+                        title="Optionally target a specific person"
+                      >
+                        <UserCheck className="h-3 w-3 shrink-0" />
+                        <span className="truncate">
+                          {selectedTargetUsers.length > 0
+                            ? selectedTargetUsers.map((u) => u.name.split(" ")[0]).join(", ")
+                            : "@ Person"}
+                        </span>
+                      </button>
+                    )}
+
+                    {referenceOptions && referenceOptions.length > 0 && (
+                      <select
+                        value={selectedRefKey}
+                        onChange={(e) => setSelectedRefKey(e.target.value)}
+                        className="h-6 px-2 rounded-full text-[11px] bg-background border border-border/70 text-muted-foreground focus:outline-none max-w-[130px] truncate cursor-pointer"
+                        title="Link to item or section"
+                      >
+                        <option value="">Link…</option>
+                        {referenceOptions.map((ref) => (
+                          <option key={`${ref.type}::${ref.id}`} value={`${ref.type}::${ref.id}`}>
+                            {ref.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="hidden sm:inline text-[10px] text-muted-foreground/60">
+                      ⌘↵
+                    </span>
+                    <TooltipProvider delayDuration={2000}>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            size="icon"
+                            className="h-7 w-7 rounded-full shrink-0 cursor-pointer disabled:cursor-not-allowed shadow-xs"
+                            disabled={submitting || !hasDraft}
+                            onClick={() => void handleAdd()}
+                            aria-label="Send note"
+                          >
                             <Send className="h-3.5 w-3.5" />
-                          )}
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent side="top">
-                        Send note (⌘↵)
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent side="left" className="text-[11px]">
+                          Send note (⌘↵)
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  </div>
                 </div>
+
+                {/* Optional Person Search Popover */}
+                {canTargetPersonForCategory && recipientOpen && (
+                  <div className="border-t border-border/60 bg-popover/95 p-2 space-y-1.5 rounded-b-xl">
+                    {selectedTargetUsers.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {selectedTargetUsers.map((u) => (
+                          <span
+                            key={u.id}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/20 text-[10px]"
+                          >
+                            {u.name}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedTargetUsers((prev) =>
+                                  prev.filter((x) => x.id !== u.id)
+                                )
+                              }
+                              className="hover:text-destructive"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <input
+                      type="text"
+                      value={targetWorkerSearch}
+                      onChange={(e) => setTargetWorkerSearch(e.target.value)}
+                      placeholder={
+                        String(selectedType).toUpperCase() === "BILLING"
+                          ? "Search billing / finance staff (optional)..."
+                          : "Search clinician or nurse (optional)..."
+                      }
+                      className="w-full h-7 text-[11px] px-2.5 rounded-lg bg-muted/40 border border-border/60 focus:outline-none focus:ring-1 focus:ring-primary"
+                    />
+                    {targetWorkerSearch.trim().length >= 2 && (
+                      <div className="max-h-28 overflow-y-auto rounded-lg border border-border bg-background divide-y divide-border/40">
+                        {eligibleSearchedWorkers.length === 0 ? (
+                          <div className="px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                            No matching staff found.
+                          </div>
+                        ) : (
+                          eligibleSearchedWorkers.slice(0, 6).map((w: any) => {
+                            const fullName =
+                              [w.firstName, w.lastName].filter(Boolean).join(" ") || "Staff";
+                            const wRoles = (w.roles || []) as string[];
+                            const wDeptIds = (w.departments || []).map((d: any) => String(d.id));
+                            const accessible = getWorkerAccessibleDepts(wRoles, wDeptIds);
+                            return (
+                              <button
+                                key={w.id}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedTargetUsers((prev) => [
+                                    ...prev,
+                                    {
+                                      id: String(w.id),
+                                      name: fullName,
+                                      roles: wRoles,
+                                      deptIds: wDeptIds,
+                                    },
+                                  ]);
+                                  setTargetWorkerSearch("");
+                                  if (accessible.length >= 1) {
+                                    setSelectedDeptId(accessible[0].id);
+                                  }
+                                  if (accessible.length <= 1) {
+                                    setRecipientOpen(false);
+                                  }
+                                }}
+                                className="w-full text-left px-2.5 py-1.5 text-[11px] hover:bg-muted flex items-center justify-between gap-2 cursor-pointer"
+                              >
+                                <span className="font-medium">{fullName}</span>
+                                <span className="text-[10px] text-muted-foreground truncate">
+                                  {wRoles[0] || "Staff"}
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                    {selectedTargetUsers.length > 0 && personAccessibleDepts.length > 1 && (
+                      <div className="flex items-center gap-1.5 pt-1 text-[11px]">
+                        <span className="text-[10px] text-muted-foreground">Dept:</span>
+                        <select
+                          value={
+                            personAccessibleDepts.some((d) => d.id === selectedDeptId)
+                              ? selectedDeptId
+                              : personAccessibleDepts[0].id
+                          }
+                          onChange={(e) => {
+                            setSelectedDeptId(e.target.value);
+                            setRecipientOpen(false);
+                          }}
+                          className="h-6 text-[11px] px-2 rounded-md bg-muted/60 border border-border/60"
+                        >
+                          {personAccessibleDepts.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.department?.name || d.name || "Department"}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}

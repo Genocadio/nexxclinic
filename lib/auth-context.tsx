@@ -19,7 +19,13 @@ import {
   normalizeClinicProfile,
   setStoredClinicProfile,
 } from "@/lib/clinic-profile"
-import { initAuthSessionManager } from "@/lib/auth-session-manager"
+import {
+  initAuthSessionManager,
+  parseJwtExp,
+  isUserInactiveFor,
+  executeSilentTokenRefresh,
+  STORAGE_KEY_LAST_ACTIVITY,
+} from "@/lib/auth-session-manager"
 import { resetApolloCache } from "@/lib/apollo-client"
 interface AuthContextType {
   doctor: Worker | null
@@ -44,23 +50,35 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
+function clearLocalAuthStorage() {
+  if (typeof window === "undefined") return
+  localStorage.removeItem("authToken")
+  localStorage.removeItem("refreshToken")
+  localStorage.removeItem("doctor")
+  localStorage.removeItem(STORAGE_KEY_LAST_ACTIVITY)
+  localStorage.removeItem("dashboard_viewMode")
+  localStorage.removeItem("dashboard_showMetrics")
+  localStorage.removeItem("dashboard_activeTab")
+  localStorage.removeItem("app_font_size")
+}
+
 function getStoredDoctor(): Worker | null {
   if (typeof window === "undefined") return null
   const token = localStorage.getItem("authToken")
   const storedWorker = localStorage.getItem("doctor")
-  // Debug
-  if (process.env.NODE_ENV !== "production") {
-    try {
-
-    } catch {}
-  }
 
   if (!token || !storedWorker) return null
+
+  // If user has been inactive past MAX_INACTIVITY_MS, clear locally before rendering protected pages
+  if (isUserInactiveFor()) {
+    clearLocalAuthStorage()
+    return null
+  }
+
   try {
     return JSON.parse(storedWorker) as Worker
   } catch {
-    localStorage.removeItem("authToken")
-    localStorage.removeItem("doctor")
+    clearLocalAuthStorage()
     return null
   }
 }
@@ -72,12 +90,49 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const { login: loginMutation } = useLogin()
   const { register: registerMutation } = useRegister()
   /* ------------------------------------------------------------------- */
-  /* Restore state from localStorage on mount                            */
+  /* Restore state from localStorage on mount (session-aware)            */
   /* ------------------------------------------------------------------- */
   useEffect(() => {
-    setDoctor(getStoredDoctor())
-    setClinicProfileState(getStoredClinicProfile())
-    setIsLoading(false)
+    let cancelled = false
+    const restoreSession = async () => {
+      const stored = getStoredDoctor()
+      if (!stored) {
+        if (!cancelled) {
+          setDoctor(null)
+          setClinicProfileState(getStoredClinicProfile())
+          setIsLoading(false)
+        }
+        return
+      }
+
+      const token = localStorage.getItem("authToken")
+      const expMs = parseJwtExp(token)
+      const isExpired = expMs !== null && expMs <= Date.now()
+
+      if (isExpired) {
+        const refreshed = await executeSilentTokenRefresh()
+        if (cancelled) return
+        if (!refreshed) {
+          clearLocalAuthStorage()
+          void resetApolloCache()
+          setDoctor(null)
+          setClinicProfileState(null)
+          setIsLoading(false)
+          return
+        }
+      }
+
+      if (!cancelled) {
+        setDoctor(getStoredDoctor())
+        setClinicProfileState(getStoredClinicProfile())
+        setIsLoading(false)
+      }
+    }
+
+    void restoreSession()
+    return () => {
+      cancelled = true
+    }
   }, [])
   /* ------------------------------------------------------------------- */
   /* Auth helpers                                                         */
@@ -169,12 +224,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
   const logout = () => {
-    localStorage.removeItem("authToken")
-    localStorage.removeItem("refreshToken")
-    localStorage.removeItem("doctor")
-    localStorage.removeItem("dashboard_viewMode")
-    localStorage.removeItem("dashboard_showMetrics")
-    localStorage.removeItem("app_font_size")
+    clearLocalAuthStorage()
     if (typeof document !== "undefined") {
       document.documentElement.setAttribute("data-font-size", "md")
     }

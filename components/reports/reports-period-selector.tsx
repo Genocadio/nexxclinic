@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { IntelDatePicker } from "@/components/ui/intel-date-picker"
 import { Badge } from "@/components/ui/badge"
 import {
   Popover,
@@ -450,34 +451,32 @@ export function ReportsPeriodSelector({
                   <label className="text-[11px] font-medium text-muted-foreground mb-1 block">
                     From
                   </label>
-                  <Input
-                    type="date"
-                    max={todayStr}
+                  <IntelDatePicker
                     value={customFromDate}
-                    onChange={(e) => {
-                      const val = e.target.value
-                      if (val > todayStr) return
+                    maxYear={new Date().getFullYear()}
+                    onChange={(val) => {
+                      if (val && val > todayStr) return
                       setCustomFromDate(val)
                       setPeriod("custom")
                     }}
-                    className="h-8.5 text-xs px-2 sm:px-2.5 rounded-xl bg-background/80 border-border/70 w-full min-w-0 [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-70 [&::-webkit-calendar-picker-indicator]:hover:opacity-100 [&::-webkit-calendar-picker-indicator]:p-0"
+                    inputClassName="h-8.5 text-xs rounded-xl bg-background/80 border-border/70"
+                    aria-label="From date"
                   />
                 </div>
                 <div>
                   <label className="text-[11px] font-medium text-muted-foreground mb-1 block">
                     To
                   </label>
-                  <Input
-                    type="date"
-                    max={todayStr}
+                  <IntelDatePicker
                     value={customToDate}
-                    onChange={(e) => {
-                      const val = e.target.value
-                      if (val > todayStr) return
+                    maxYear={new Date().getFullYear()}
+                    onChange={(val) => {
+                      if (val && val > todayStr) return
                       setCustomToDate(val)
                       setPeriod("custom")
                     }}
-                    className="h-8.5 text-xs px-2 sm:px-2.5 rounded-xl bg-background/80 border-border/70 w-full min-w-0 [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-70 [&::-webkit-calendar-picker-indicator]:hover:opacity-100 [&::-webkit-calendar-picker-indicator]:p-0"
+                    inputClassName="h-8.5 text-xs rounded-xl bg-background/80 border-border/70"
+                    aria-label="To date"
                   />
                 </div>
               </div>

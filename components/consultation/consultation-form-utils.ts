@@ -108,7 +108,7 @@ export const buildAnswersForSubmission = (
   const allFields = getAllFormFields(departmentForm)
 
   allFields.forEach((field) => {
-    if (field.type !== 'table' && field.type !== 'actionListener') {
+    if (field.type !== 'table' && field.type !== 'actionListener' && field.type !== 'ordersListener') {
       if (Object.prototype.hasOwnProperty.call(formAnswers, field.id)) {
         payload[field.id] = formAnswers[field.id]
       }

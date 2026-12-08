@@ -18,7 +18,8 @@ import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ProductAutocomplete } from '@/components/ui/product-autocomplete'
 import { InsuranceAutocomplete } from '@/components/ui/insurance-autocomplete'
@@ -46,12 +47,94 @@ import {
   Shield,
   Stethoscope,
   FlaskConical,
+  Info,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react'
 import { DepartmentFormsPanel } from '@/components/admin/department-forms-panel'
 import { DepartmentProfilesPanel } from '@/components/admin/department-profiles-panel'
 import { useToast } from '@/hooks/use-toast'
 import { cn } from '@/lib/utils'
-import type { Department, InsuranceProvider, Product } from '@/lib/api-types'
+import { DepartmentKind, type Department, type InsuranceProvider, type Product } from '@/lib/api-types'
+
+const DEPARTMENT_KIND_OPTIONS: Array<{
+  value: DepartmentKind
+  label: string
+  hint: string
+  badgeClass: string
+}> = [
+  {
+    value: DepartmentKind.CONSULTATION,
+    label: 'Consultation / OPD',
+    hint: 'Outpatient clinician consultations & order initiation',
+    badgeClass: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/20',
+  },
+  {
+    value: DepartmentKind.TRIAGE,
+    label: 'Triage / Vitals',
+    hint: 'Initial nursing assessment, vital signs & routing',
+    badgeClass: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/20',
+  },
+  {
+    value: DepartmentKind.LABORATORY,
+    label: 'Laboratory',
+    hint: 'Enables MedLab Workbench & automatic paid lab order sync',
+    badgeClass: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/20',
+  },
+  {
+    value: DepartmentKind.IMAGING,
+    label: 'Imaging / Radiology',
+    hint: 'Diagnostic imaging & radiology request fulfillment',
+    badgeClass: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/20',
+  },
+  {
+    value: DepartmentKind.WARD,
+    label: 'Inpatient Ward',
+    hint: 'Marks transfers as inpatient admissions & ward care',
+    badgeClass: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/20',
+  },
+  {
+    value: DepartmentKind.PHARMACY,
+    label: 'Pharmacy',
+    hint: 'Medication dispensing & pharmacy fulfillment',
+    badgeClass: 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/20',
+  },
+  {
+    value: DepartmentKind.PROCEDURE_ROOM,
+    label: 'Procedure Room',
+    hint: 'Minor surgeries, dressings & clinical procedures',
+    badgeClass: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/20',
+  },
+  {
+    value: DepartmentKind.OTHER,
+    label: 'Other',
+    hint: 'General administrative or auxiliary unit',
+    badgeClass: 'bg-muted text-muted-foreground border-border',
+  },
+]
+
+const getKindMeta = (kind?: string | null) =>
+  DEPARTMENT_KIND_OPTIONS.find((o) => o.value === kind) || DEPARTMENT_KIND_OPTIONS[0]
+
+function HoverHint({ text }: { text: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          role="button"
+          tabIndex={-1}
+          onClick={(e) => e.stopPropagation()}
+          className="inline-flex items-center text-muted-foreground/70 hover:text-foreground transition cursor-help shrink-0"
+        >
+          <Info className="h-3.5 w-3.5" />
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="max-w-xs text-xs leading-snug">
+        {text}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
 
 export default function DepartmentsPage() {
   const router = useRouter()
@@ -69,9 +152,11 @@ export default function DepartmentsPage() {
   const [selectedDepartment, setSelectedDepartment] = useState<Department | null>(null)
   const [activeTab, setActiveTab] = useState<string>('settings')
   const [catalogSearch, setCatalogSearch] = useState('')
+  const [catalogFilter, setCatalogFilter] = useState<'ALL' | 'FULFILLERS' | 'ORDERING' | 'NURSING'>('ALL')
 
   // Settings form state for currently selected department
   const [settingsName, setSettingsName] = useState('')
+  const [settingsKind, setSettingsKind] = useState<DepartmentKind>(DepartmentKind.CONSULTATION)
   const [settingsNursing, setSettingsNursing] = useState(false)
   const [settingsSupportRequests, setSettingsSupportRequests] = useState(false)
   const [settingsRequestsProducts, setSettingsRequestsProducts] = useState(true)
@@ -79,7 +164,9 @@ export default function DepartmentsPage() {
 
   // Modal creation state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
+  const [createStep, setCreateStep] = useState<1 | 2 | 3>(1)
   const [departmentName, setDepartmentName] = useState('')
+  const [departmentKind, setDepartmentKind] = useState<DepartmentKind>(DepartmentKind.CONSULTATION)
   const [departmentProfileName, setDepartmentProfileName] = useState('Default')
   const [departmentInsurancePolicyMode, setDepartmentInsurancePolicyMode] = useState('')
   const [departmentProductIds, setDepartmentProductIds] = useState<string[]>([])
@@ -103,9 +190,11 @@ export default function DepartmentsPage() {
   // Select a department and populate settings
   const handleSelectDepartment = (dept: Department, tab: string = 'settings') => {
     setSelectedDepartment(dept)
-    setActiveTab(tab)
+    const isLab = dept.kind === DepartmentKind.LABORATORY
+    setActiveTab(isLab && tab === 'forms' ? 'settings' : tab)
     setSettingsName(dept.name)
-    setSettingsNursing(Boolean(dept.nursing))
+    setSettingsKind((dept.kind as DepartmentKind) || DepartmentKind.CONSULTATION)
+    setSettingsNursing(isLab ? false : Boolean(dept.nursing))
     if (dept.supportRequests) {
       setSettingsSupportRequests(true)
       setSettingsRequestsProducts(false)
@@ -142,13 +231,38 @@ export default function DepartmentsPage() {
 
   // Catalog filtered list
   const filteredDepartments = useMemo(() => {
-    if (!catalogSearch.trim()) return departments
     const query = catalogSearch.toLowerCase().trim()
-    return departments.filter((dept: Department) =>
-      dept.name.toLowerCase().includes(query) ||
-      (dept.insurancePolicyMode && dept.insurancePolicyMode.toLowerCase().includes(query))
+    return departments.filter((dept: Department) => {
+      if (catalogFilter === 'NURSING' && !dept.nursing) return false
+      if (catalogFilter === 'FULFILLERS' && !dept.supportRequests) return false
+      if (catalogFilter === 'ORDERING' && (dept.supportRequests || dept.requestsProducts === false)) return false
+      if (!query) return true
+      const kindLabel = getKindMeta(dept.kind).label.toLowerCase()
+      return (
+        dept.name.toLowerCase().includes(query) ||
+        kindLabel.includes(query) ||
+        String(dept.kind || '').toLowerCase().includes(query) ||
+        (dept.insurancePolicyMode && dept.insurancePolicyMode.toLowerCase().includes(query))
+      )
+    })
+  }, [departments, catalogSearch, catalogFilter])
+
+  const createDuplicateNameMsg = useMemo(() => {
+    const norm = departmentName.trim().toLowerCase()
+    if (!norm) return null
+    const hit = departments.find((d: Department) => d.name.trim().toLowerCase() === norm)
+    return hit ? `Department "${hit.name}" already exists.` : null
+  }, [departmentName, departments])
+
+  const settingsDuplicateNameMsg = useMemo(() => {
+    if (!selectedDepartment) return null
+    const norm = settingsName.trim().toLowerCase()
+    if (!norm) return null
+    const hit = departments.find(
+      (d: Department) => String(d.id) !== String(selectedDepartment.id) && d.name.trim().toLowerCase() === norm,
     )
-  }, [departments, catalogSearch])
+    return hit ? `Department "${hit.name}" already exists.` : null
+  }, [settingsName, selectedDepartment, departments])
 
   // Catalog statistics
   const stats = useMemo(() => {
@@ -160,7 +274,9 @@ export default function DepartmentsPage() {
   }, [departments])
 
   const resetDepartmentCreateForm = () => {
+    setCreateStep(1)
     setDepartmentName('')
+    setDepartmentKind(DepartmentKind.CONSULTATION)
     setDepartmentProfileName('Default')
     setDepartmentInsurancePolicyMode('')
     setDepartmentProductIds([])
@@ -220,10 +336,11 @@ export default function DepartmentsPage() {
   }
 
   const handleCreateDepartment = async () => {
-    if (!departmentName.trim()) return
+    if (!departmentName.trim() || createDuplicateNameMsg) return
     try {
       setCreating(true)
       const createdResp = await createDepartment(departmentName.trim(), {
+        kind: departmentKind,
         insurancePolicyMode: departmentInsurancePolicyMode || undefined,
         insuranceProviderIds: departmentInsuranceIds,
         profiles:
@@ -266,11 +383,12 @@ export default function DepartmentsPage() {
 
   // Save general settings for currently active department
   const handleSaveSettings = async () => {
-    if (!selectedDepartment || !settingsName.trim()) return
+    if (!selectedDepartment || !settingsName.trim() || settingsDuplicateNameMsg) return
     try {
       setSettingsSaving(true)
       const updatedResp = await updateDepartment(selectedDepartment.id, {
         name: settingsName.trim(),
+        kind: settingsKind,
         nursing: settingsNursing,
         supportRequests: settingsSupportRequests,
         requestsProducts: settingsRequestsProducts,
@@ -433,73 +551,61 @@ export default function DepartmentsPage() {
     <div className="h-screen overflow-hidden bg-background flex flex-col">
       <Header doctor={doctor} />
 
-      <main className="max-w-7xl mx-auto w-full px-4 sm:px-6 py-8 space-y-6 flex-1 min-h-0 min-w-0 overflow-y-auto">
+      <main className="max-w-7xl mx-auto w-full px-4 sm:px-6 pt-3 pb-10 space-y-5 flex-1 min-h-0 min-w-0 overflow-y-auto">
         {/* ========================================================================= */}
         {/* VIEW A: CATALOG VIEW (WHEN NO DEPARTMENT IS SELECTED)                     */}
         {/* ========================================================================= */}
         {!selectedDepartment ? (
-          <div className="space-y-6">
-            {/* Top Navigation & Page Title */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div>
-                  <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-                    <Building2 className="h-6 w-6 text-primary" />
-                    Department Management
-                  </h1>
-                  <p className="text-sm text-muted-foreground">
-                    Configure clinical departments, nursing workflows, request fulfillment, insurance policies, and forms.
-                  </p>
+          <div className="space-y-5">
+            {/* Sticky Top-Center Floating Control Bar + Floating Add Button */}
+            <div className="sticky top-2 z-20 flex items-center justify-center gap-2">
+              <div className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-card/90 backdrop-blur-md px-2.5 py-1.5 shadow-sm">
+                <div className="relative w-52 sm:w-72">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                  <input
+                    value={catalogSearch}
+                    onChange={(e) => setCatalogSearch(e.target.value)}
+                    placeholder="Search departments…"
+                    className="h-8 w-full rounded-full border border-border/60 bg-background/80 pl-8 pr-7 text-xs outline-none focus:border-primary"
+                  />
+                  {catalogSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setCatalogSearch('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
                 </div>
+
+                <div className="h-4 w-px bg-border/70" />
+
+                <Select
+                  value={catalogFilter}
+                  onValueChange={(v) => setCatalogFilter(v as 'ALL' | 'FULFILLERS' | 'ORDERING' | 'NURSING')}
+                >
+                  <SelectTrigger size="sm" className="h-8 w-auto min-w-[130px] rounded-full border-border/60 bg-background/80 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL" className="text-xs">All ({stats.total})</SelectItem>
+                    <SelectItem value="ORDERING" className="text-xs">Ordering ({stats.orderingCount})</SelectItem>
+                    <SelectItem value="FULFILLERS" className="text-xs">Fulfillers ({stats.fulfillersCount})</SelectItem>
+                    <SelectItem value="NURSING" className="text-xs">Nursing ({stats.nursingCount})</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               <Button
+                type="button"
+                size="icon"
                 onClick={openCreateModal}
-                className="rounded-full bg-gradient-to-r from-[#25D2D8] via-[#5F77E8] to-[#3CAAD8] hover:opacity-90 text-white shadow-md font-medium px-5"
+                title="Add Department"
+                className="h-10 w-10 rounded-full shadow-md shrink-0"
               >
-                <Plus className="h-4 w-4 mr-2" /> Add Department
+                <Plus className="h-4 w-4" />
               </Button>
-            </div>
-
-            {/* Quick Metrics Bar */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="rounded-xl border bg-card/70 p-4 shadow-xs">
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Total Departments</p>
-                <p className="text-2xl font-bold mt-1 text-foreground">{stats.total}</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Active hospital units</p>
-              </div>
-              <div className="rounded-xl border bg-card/70 p-4 shadow-xs">
-                <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider flex items-center gap-1">
-                  <HeartPulse className="h-3.5 w-3.5" /> Nursing Stations
-                </p>
-                <p className="text-2xl font-bold mt-1 text-foreground">{stats.nursingCount}</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Triage & vitals active</p>
-              </div>
-              <div className="rounded-xl border bg-card/70 p-4 shadow-xs">
-                <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider flex items-center gap-1">
-                  <FlaskConical className="h-3.5 w-3.5" /> Request Fulfillers
-                </p>
-                <p className="text-2xl font-bold mt-1 text-foreground">{stats.fulfillersCount}</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Labs, Pharmacy, Imaging</p>
-              </div>
-              <div className="rounded-xl border bg-card/70 p-4 shadow-xs">
-                <p className="text-xs font-semibold text-sky-600 dark:text-sky-400 uppercase tracking-wider flex items-center gap-1">
-                  <Stethoscope className="h-3.5 w-3.5" /> Order Departments
-                </p>
-                <p className="text-2xl font-bold mt-1 text-foreground">{stats.orderingCount}</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Clinics & OPD stations</p>
-              </div>
-            </div>
-
-            {/* Search Filter Bar */}
-            <div className="relative max-w-md">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                value={catalogSearch}
-                onChange={(e) => setCatalogSearch(e.target.value)}
-                placeholder="Search departments by name or policy mode..."
-                className="pl-9 rounded-xl bg-card"
-              />
             </div>
 
             {/* Department Cards Grid */}
@@ -571,30 +677,35 @@ export default function DepartmentsPage() {
                               <DropdownMenuItem onClick={() => handleSelectDepartment(dept, 'profiles')}>
                                 <Layers className="h-4 w-4 mr-2" /> Profiles ({profileCount})
                               </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handleSelectDepartment(dept, 'forms')}>
-                                <FileText className="h-4 w-4 mr-2" /> Forms Management
-                              </DropdownMenuItem>
+                              {dept.kind !== DepartmentKind.LABORATORY && (
+                                <DropdownMenuItem onClick={() => handleSelectDepartment(dept, 'forms')}>
+                                  <FileText className="h-4 w-4 mr-2" /> Forms Management
+                                </DropdownMenuItem>
+                              )}
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </div>
 
                         {/* Capabilities & Operational Badges */}
                         <div className="flex flex-wrap gap-1.5 pt-1">
+                          <Badge variant="secondary" className={cn('text-[11px] font-medium', getKindMeta(dept.kind).badgeClass)}>
+                            {getKindMeta(dept.kind).label}
+                          </Badge>
                           {isNursing && (
-                            <Badge variant="secondary" className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/20 text-[12px] gap-1">
-                              <HeartPulse className="h-3 w-3" /> Nursing Station
+                            <Badge variant="secondary" className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/20 text-[11px] gap-1">
+                              <HeartPulse className="h-3 w-3" /> Nursing
                             </Badge>
                           )}
                           {isFulfiller ? (
-                            <Badge variant="secondary" className="bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/20 text-[12px] gap-1">
+                            <Badge variant="secondary" className="bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/20 text-[11px] gap-1">
                               <FlaskConical className="h-3 w-3" /> Fulfills Requests
                             </Badge>
                           ) : (
-                            <Badge variant="secondary" className="bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/20 text-[12px] gap-1">
+                            <Badge variant="secondary" className="bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/20 text-[11px] gap-1">
                               <Stethoscope className="h-3 w-3" /> Orders Products
                             </Badge>
                           )}
-                          <Badge variant="outline" className="text-[12px]">
+                          <Badge variant="outline" className="text-[11px]">
                             {dept.insurancePolicyMode === 'ALL'
                               ? 'All Insurances'
                               : dept.insurancePolicyMode === 'ONLY'
@@ -632,213 +743,220 @@ export default function DepartmentsPage() {
           /* ========================================================================= */
           /* VIEW B: DEDICATED FULL-SCREEN DEPARTMENT WORKSPACE                         */
           /* ========================================================================= */
-          <div className="space-y-6">
-            {/* Top Workspace Bar */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-border/60">
-              <div className="flex items-center gap-3">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleBackToCatalog}
-                  className="rounded-full shrink-0 gap-1.5"
-                >
-                  <ArrowLeft className="h-4 w-4" /> All Departments
-                </Button>
+          <div className="space-y-5">
+            <TooltipProvider delayDuration={150}>
+            {/* Main Tabs Container with Sticky Top-Center Bar */}
+            <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5">
+              <div className="sticky top-2 z-20 flex items-center justify-center">
+                <div className="inline-flex flex-wrap items-center gap-1.5 rounded-full border border-border/80 bg-card/90 backdrop-blur-md px-2 py-1.5 shadow-sm">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={handleBackToCatalog}
+                    title="Back to All Departments"
+                    className="h-8 w-8 rounded-full shrink-0"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </Button>
 
-                <div>
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-                      <Building2 className="h-6 w-6 text-primary" />
+                  <div className="flex items-center gap-2 px-1.5">
+                    <span className="font-semibold text-sm text-foreground truncate max-w-[180px] sm:max-w-[240px]">
                       {selectedDepartment.name}
-                    </h1>
-                    {Boolean(selectedDepartment.nursing) && (
-                      <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/20 text-xs gap-1">
-                        <HeartPulse className="h-3 w-3" /> Nursing Station Active
-                      </Badge>
-                    )}
-                    {Boolean(selectedDepartment.supportRequests) ? (
-                      <Badge className="bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/20 text-xs gap-1">
-                        <FlaskConical className="h-3 w-3" /> Fulfills Support Requests
-                      </Badge>
-                    ) : (
-                      <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/20 text-xs gap-1">
-                        <Stethoscope className="h-3 w-3" /> Orders Products
-                      </Badge>
-                    )}
+                    </span>
+                    <Badge variant="secondary" className={cn('text-[10px] shrink-0', getKindMeta(selectedDepartment.kind).badgeClass)}>
+                      {getKindMeta(selectedDepartment.kind).label}
+                    </Badge>
                   </div>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    Configure settings, insurance policies, service profiles, and clinical forms
-                  </p>
+
+                  <div className="h-4 w-px bg-border/70 mx-0.5 hidden sm:block" />
+
+                  <TabsList className="bg-transparent p-0 h-auto flex items-center gap-1">
+                    <TabsTrigger
+                      value="settings"
+                      className="rounded-full px-3 py-1.5 text-xs font-medium gap-1.5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs"
+                    >
+                      <Settings className="h-3.5 w-3.5" />
+                      Settings
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value="insurances"
+                      className="rounded-full px-3 py-1.5 text-xs font-medium gap-1.5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      Insurances
+                      {(selectedDepartment.insurancePolicies || []).length > 0 && (
+                        <span className="text-[10px] opacity-80">({(selectedDepartment.insurancePolicies || []).length})</span>
+                      )}
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value="profiles"
+                      className="rounded-full px-3 py-1.5 text-xs font-medium gap-1.5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs"
+                    >
+                      <Layers className="h-3.5 w-3.5" />
+                      Profiles
+                      {(selectedDepartment.profiles || []).length > 0 && (
+                        <span className="text-[10px] opacity-80">({(selectedDepartment.profiles || []).length})</span>
+                      )}
+                    </TabsTrigger>
+                    {selectedDepartment.kind !== DepartmentKind.LABORATORY && (
+                      <TabsTrigger
+                        value="forms"
+                        className="rounded-full px-3 py-1.5 text-xs font-medium gap-1.5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        Forms
+                      </TabsTrigger>
+                    )}
+                  </TabsList>
                 </div>
               </div>
-            </div>
-
-            {/* Main Tabs Container */}
-            <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-              <TabsList className="bg-muted/60 p-1 rounded-xl h-auto grid grid-cols-2 sm:grid-cols-4 gap-1 w-full max-w-2xl">
-                <TabsTrigger
-                  value="settings"
-                  className="rounded-lg py-2.5 text-xs sm:text-sm font-medium gap-2 data-[state=active]:bg-background data-[state=active]:shadow-xs"
-                >
-                  <Settings className="h-4 w-4" />
-                  Settings
-                </TabsTrigger>
-                <TabsTrigger
-                  value="insurances"
-                  className="rounded-lg py-2.5 text-xs sm:text-sm font-medium gap-2 data-[state=active]:bg-background data-[state=active]:shadow-xs"
-                >
-                  <ShieldCheck className="h-4 w-4" />
-                  Insurances
-                  {(selectedDepartment.insurancePolicies || []).length > 0 && (
-                    <Badge variant="secondary" className="ml-1 text-[11px] px-1.5 py-0 h-4">
-                      {(selectedDepartment.insurancePolicies || []).length}
-                    </Badge>
-                  )}
-                </TabsTrigger>
-                <TabsTrigger
-                  value="profiles"
-                  className="rounded-lg py-2.5 text-xs sm:text-sm font-medium gap-2 data-[state=active]:bg-background data-[state=active]:shadow-xs"
-                >
-                  <Layers className="h-4 w-4" />
-                  Profiles
-                  {(selectedDepartment.profiles || []).length > 0 && (
-                    <Badge variant="secondary" className="ml-1 text-[11px] px-1.5 py-0 h-4">
-                      {(selectedDepartment.profiles || []).length}
-                    </Badge>
-                  )}
-                </TabsTrigger>
-                <TabsTrigger
-                  value="forms"
-                  className="rounded-lg py-2.5 text-xs sm:text-sm font-medium gap-2 data-[state=active]:bg-background data-[state=active]:shadow-xs"
-                >
-                  <FileText className="h-4 w-4" />
-                  Forms
-                </TabsTrigger>
-              </TabsList>
 
               {/* ------------------------------------------------------------- */}
               {/* TAB 1: SETTINGS                                               */}
               {/* ------------------------------------------------------------- */}
-              <TabsContent value="settings" className="space-y-6">
-                <Card className="border-border/70 shadow-sm">
-                  <CardHeader>
-                    <CardTitle className="text-lg">General Department Settings</CardTitle>
-                    <CardDescription>
-                      Update the department&apos;s name, nursing capabilities, and clinical request workflow mode.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-6">
-                    {/* Department Name Input */}
-                    <div className="space-y-2 max-w-lg">
-                      <label className="text-sm font-semibold text-foreground">Department Name *</label>
-                      <Input
-                        value={settingsName}
-                        onChange={(e) => setSettingsName(e.target.value)}
-                        placeholder="e.g. Cardiology, Outpatient Clinic, Central Lab"
-                        className="rounded-xl"
-                      />
-                    </div>
-
-                    {/* Nursing Features Toggle */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between rounded-xl border border-border/70 bg-muted/20 p-5 gap-4">
+              <TabsContent value="settings">
+                <Card className="max-w-3xl mx-auto border-border/70 shadow-sm">
+                  <CardContent className="p-5 space-y-4">
+                    {/* Department Name & Kind (2-column symmetrical grid) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                       <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <HeartPulse className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                          <p className="text-sm font-semibold text-foreground">Nursing Features & Station Queues</p>
-                        </div>
-                        <p className="text-xs text-muted-foreground leading-relaxed max-w-2xl">
-                          When enabled, this department gets full nursing features: patient triage queues, vital signs recording (BP, Pulse, SpO2, Temperature), bedside nursing notes, and nurse observation workflow.
-                        </p>
-                      </div>
-                      <Switch
-                        checked={settingsNursing}
-                        onCheckedChange={setSettingsNursing}
-                      />
-                    </div>
-
-                    {/* Mutually Exclusive Workflow Role Selector */}
-                    <div className="space-y-3">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <Workflow className="h-4 w-4 text-primary" />
-                          <p className="text-sm font-semibold text-foreground">Request Workflow Mode</p>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          A department operates either as a clinical requester (ordering tests/medications) or a service fulfiller (fulfilling orders). Select one role:
-                        </p>
+                        <label className="block text-xs font-medium text-muted-foreground whitespace-nowrap">
+                          Department Name <span className="text-destructive">*</span>
+                        </label>
+                        <Input
+                          value={settingsName}
+                          onChange={(e) => setSettingsName(e.target.value)}
+                          placeholder="e.g. Cardiology, Outpatient Clinic, Central Lab"
+                          className={cn('h-9 rounded-xl text-xs', settingsDuplicateNameMsg && 'border-destructive')}
+                        />
+                        {settingsDuplicateNameMsg && (
+                          <p className="text-[11px] text-destructive font-medium">{settingsDuplicateNameMsg}</p>
+                        )}
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        {/* Option 1: Request Products */}
-                        <div
+                      <div className="space-y-1">
+                        <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground whitespace-nowrap">
+                          <span>Department Kind <span className="text-destructive">*</span></span>
+                          <HoverHint text={getKindMeta(settingsKind).hint} />
+                        </label>
+                        <Select
+                          value={settingsKind}
+                          onValueChange={(v) => {
+                            const nextKind = v as DepartmentKind
+                            setSettingsKind(nextKind)
+                            if (nextKind === DepartmentKind.LABORATORY) {
+                              setSettingsNursing(false)
+                              setSettingsSupportRequests(true)
+                              setSettingsRequestsProducts(false)
+                            }
+                          }}
+                        >
+                          <SelectTrigger size="sm" className="h-9 w-full rounded-xl text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {DEPARTMENT_KIND_OPTIONS.map((opt) => (
+                              <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                                {opt.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    {/* Compact Workflow Role Selector */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                        <span>Workflow Mode</span>
+                        <HoverHint text="Choose whether clinicians here initiate orders (OPD/Clinics) or fulfill incoming requests (Lab, Pharmacy, Imaging)." />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
                           onClick={() => {
                             setSettingsRequestsProducts(true)
                             setSettingsSupportRequests(false)
                           }}
                           className={cn(
-                            "flex flex-col p-4 rounded-xl border-2 transition-all cursor-pointer space-y-2",
+                            'flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-left transition cursor-pointer',
                             settingsRequestsProducts && !settingsSupportRequests
-                              ? "border-primary bg-primary/5 dark:bg-primary/10 shadow-xs"
-                              : "border-border/70 hover:border-border bg-background"
+                              ? 'border-primary bg-primary/8 text-foreground ring-1 ring-primary/40'
+                              : 'border-border/70 bg-muted/20 text-muted-foreground hover:border-border hover:text-foreground',
                           )}
                         >
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2 font-semibold text-sm text-foreground">
-                              <Stethoscope className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-                              Order / Request Products
-                            </div>
-                            <span className={cn(
-                              "size-3 rounded-full border-2",
-                              settingsRequestsProducts && !settingsSupportRequests
-                                ? "border-primary bg-primary"
-                                : "border-muted-foreground/40 bg-transparent"
-                            )} />
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Stethoscope className="h-4 w-4 text-sky-500 shrink-0" />
+                            <span className="text-xs font-semibold truncate">Order Products</span>
                           </div>
-                          <p className="text-xs text-muted-foreground leading-relaxed">
-                            Clinical department (e.g. General OPD, Dental, Internal Medicine, Pediatrics) where physicians examine patients and generate orders for lab tests, radiology scans, and medications.
-                          </p>
-                        </div>
+                          <HoverHint text="Clinical unit (OPD, Consultation, Pediatrics) where physicians examine patients and order tests or medications." />
+                        </button>
 
-                        {/* Option 2: Fulfill Support Requests */}
-                        <div
+                        <button
+                          type="button"
                           onClick={() => {
                             setSettingsRequestsProducts(false)
                             setSettingsSupportRequests(true)
                           }}
                           className={cn(
-                            "flex flex-col p-4 rounded-xl border-2 transition-all cursor-pointer space-y-2",
+                            'flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-left transition cursor-pointer',
                             settingsSupportRequests
-                              ? "border-primary bg-primary/5 dark:bg-primary/10 shadow-xs"
-                              : "border-border/70 hover:border-border bg-background"
+                              ? 'border-primary bg-primary/8 text-foreground ring-1 ring-primary/40'
+                              : 'border-border/70 bg-muted/20 text-muted-foreground hover:border-border hover:text-foreground',
                           )}
                         >
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2 font-semibold text-sm text-foreground">
-                              <FlaskConical className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                              Fulfill Support Requests
-                            </div>
-                            <span className={cn(
-                              "size-3 rounded-full border-2",
-                              settingsSupportRequests
-                                ? "border-primary bg-primary"
-                                : "border-muted-foreground/40 bg-transparent"
-                            )} />
+                          <div className="flex items-center gap-2 min-w-0">
+                            <FlaskConical className="h-4 w-4 text-indigo-500 shrink-0" />
+                            <span className="text-xs font-semibold truncate">Fulfill Requests</span>
                           </div>
-                          <p className="text-xs text-muted-foreground leading-relaxed">
-                            Service department (e.g. Central Clinical Lab, Pharmacy, Diagnostic Imaging / Radiology) that receives, processes, and fulfills incoming diagnostic and dispensing orders.
-                          </p>
-                        </div>
+                          <HoverHint text="Service unit (Laboratory, Pharmacy, Imaging) that receives, processes, and fulfills incoming diagnostic or dispensing orders." />
+                        </button>
                       </div>
                     </div>
 
+                    {/* Compact High-Contrast Nursing Switch (hidden for Laboratory) */}
+                    {settingsKind !== DepartmentKind.LABORATORY ? (
+                      <div className="flex items-center justify-between rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <HeartPulse className="h-4 w-4 text-emerald-500 shrink-0" />
+                          <span className="text-xs font-semibold text-foreground">Nursing Station &amp; Triage</span>
+                          <HoverHint text="Enables triage vital signs recording (BP, Pulse, SpO2, Temperature), nursing queues, and bedside observation notes." />
+                        </div>
+                        <Switch
+                          checked={settingsNursing}
+                          onCheckedChange={setSettingsNursing}
+                          className="data-[state=unchecked]:bg-slate-300 dark:data-[state=unchecked]:bg-slate-600"
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-violet-500/25 bg-violet-500/5 px-3.5 py-2.5 text-xs">
+                        <div className="flex items-center gap-2 text-violet-700 dark:text-violet-300">
+                          <FlaskConical className="h-4 w-4 shrink-0" />
+                          <span>Uses MedLab examinations, analytes &amp; reference ranges instead of generic forms.</span>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 rounded-full text-[11px] shrink-0"
+                          onClick={() => router.push('/admin/lab')}
+                        >
+                          Open Lab Config
+                        </Button>
+                      </div>
+                    )}
+
                     {/* Save Action */}
-                    <div className="pt-4 border-t border-border/60 flex justify-end">
+                    <div className="pt-3 border-t border-border/60 flex justify-end">
                       <Button
+                        size="sm"
                         onClick={handleSaveSettings}
-                        disabled={settingsSaving || !settingsName.trim()}
-                        className="rounded-full px-6 bg-gradient-to-r from-[#25D2D8] via-[#5F77E8] to-[#3CAAD8] hover:opacity-90 text-white shadow-md font-medium"
+                        disabled={settingsSaving || !settingsName.trim() || Boolean(settingsDuplicateNameMsg)}
+                        className="rounded-full px-5"
                       >
-                        {settingsSaving ? 'Saving…' : 'Save Department Settings'}
+                        <Check className="h-3.5 w-3.5 mr-1" />
+                        {settingsSaving ? 'Saving…' : 'Save Changes'}
                       </Button>
                     </div>
                   </CardContent>
@@ -848,213 +966,147 @@ export default function DepartmentsPage() {
               {/* ------------------------------------------------------------- */}
               {/* TAB 2: INSURANCES                                             */}
               {/* ------------------------------------------------------------- */}
-              <TabsContent value="insurances" className="space-y-6">
-                <Card className="border-border/70 shadow-sm">
-                  <CardHeader>
-                    <CardTitle className="text-lg flex items-center gap-2">
-                      <ShieldCheck className="h-5 w-5 text-primary" />
-                      Insurance Policies & Coverage Rules
-                    </CardTitle>
-                    <CardDescription>
-                      Configure how patient health insurance policies apply to orders, visits, and services billed under this department.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-6">
-                    {/* Policy Mode Selector Cards */}
-                    <div className="space-y-3">
-                      <label className="text-sm font-semibold text-foreground">Select Insurance Policy Mode</label>
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-                        {/* Mode 1: ALL */}
-                        <div
-                          onClick={() => !policiesUpdating && handlePolicyModeChange('ALL')}
+              <TabsContent value="insurances">
+                <Card className="max-w-3xl mx-auto border-border/70 shadow-sm">
+                  <CardContent className="p-5 space-y-4">
+                    {/* Compact 3-Option Policy Mode Selector */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                        <span>Insurance Policy Mode</span>
+                        <HoverHint text="Controls which patient insurance schemes apply to visits and orders billed under this department." />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <button
+                          type="button"
+                          disabled={policiesUpdating}
+                          onClick={() => handlePolicyModeChange('ALL')}
                           className={cn(
-                            "flex flex-col p-4 rounded-xl border-2 transition-all cursor-pointer space-y-2",
+                            'flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-left transition cursor-pointer',
                             selectedDepartment.insurancePolicyMode === 'ALL'
-                              ? "border-primary bg-primary/5 dark:bg-primary/10 shadow-xs"
-                              : "border-border/70 hover:border-border bg-background"
+                              ? 'border-primary bg-primary/8 text-foreground ring-1 ring-primary/40'
+                              : 'border-border/70 bg-muted/20 text-muted-foreground hover:border-border hover:text-foreground',
                           )}
                         >
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2 font-semibold text-sm text-foreground">
-                              <Shield className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                              All Insurances Apply
-                            </div>
-                            <span className={cn(
-                              "size-3 rounded-full border-2",
-                              selectedDepartment.insurancePolicyMode === 'ALL'
-                                ? "border-primary bg-primary"
-                                : "border-muted-foreground/40 bg-transparent"
-                            )} />
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Shield className="h-4 w-4 text-emerald-500 shrink-0" />
+                            <span className="text-xs font-semibold truncate">All Insurances</span>
                           </div>
-                          <p className="text-xs text-muted-foreground leading-relaxed">
-                            Every active clinic insurance scheme is accepted for this department automatically with no exceptions.
-                          </p>
-                        </div>
+                          <HoverHint text="Every active clinic insurance scheme is accepted automatically with no exceptions." />
+                        </button>
 
-                        {/* Mode 2: ONLY */}
-                        <div
-                          onClick={() => !policiesUpdating && handlePolicyModeChange('ONLY')}
+                        <button
+                          type="button"
+                          disabled={policiesUpdating}
+                          onClick={() => handlePolicyModeChange('ONLY')}
                           className={cn(
-                            "flex flex-col p-4 rounded-xl border-2 transition-all cursor-pointer space-y-2",
+                            'flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-left transition cursor-pointer',
                             selectedDepartment.insurancePolicyMode === 'ONLY'
-                              ? "border-primary bg-primary/5 dark:bg-primary/10 shadow-xs"
-                              : "border-border/70 hover:border-border bg-background"
+                              ? 'border-primary bg-primary/8 text-foreground ring-1 ring-primary/40'
+                              : 'border-border/70 bg-muted/20 text-muted-foreground hover:border-border hover:text-foreground',
                           )}
                         >
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2 font-semibold text-sm text-foreground">
-                              <Check className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                              Only Selected Insurances
-                            </div>
-                            <span className={cn(
-                              "size-3 rounded-full border-2",
-                              selectedDepartment.insurancePolicyMode === 'ONLY'
-                                ? "border-primary bg-primary"
-                                : "border-muted-foreground/40 bg-transparent"
-                            )} />
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Check className="h-4 w-4 text-blue-500 shrink-0" />
+                            <span className="text-xs font-semibold truncate">Only Selected</span>
                           </div>
-                          <p className="text-xs text-muted-foreground leading-relaxed">
-                            Strict whitelist. Only the specific insurance providers explicitly added below are accepted.
-                          </p>
-                        </div>
+                          <HoverHint text="Strict whitelist — only the insurance providers explicitly added below are accepted." />
+                        </button>
 
-                        {/* Mode 3: EXCEPT */}
-                        <div
-                          onClick={() => !policiesUpdating && handlePolicyModeChange('EXCEPT')}
+                        <button
+                          type="button"
+                          disabled={policiesUpdating}
+                          onClick={() => handlePolicyModeChange('EXCEPT')}
                           className={cn(
-                            "flex flex-col p-4 rounded-xl border-2 transition-all cursor-pointer space-y-2",
+                            'flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-left transition cursor-pointer',
                             selectedDepartment.insurancePolicyMode === 'EXCEPT'
-                              ? "border-primary bg-primary/5 dark:bg-primary/10 shadow-xs"
-                              : "border-border/70 hover:border-border bg-background"
+                              ? 'border-primary bg-primary/8 text-foreground ring-1 ring-primary/40'
+                              : 'border-border/70 bg-muted/20 text-muted-foreground hover:border-border hover:text-foreground',
                           )}
                         >
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2 font-semibold text-sm text-foreground">
-                              <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                              Exempt Selected Insurances
-                            </div>
-                            <span className={cn(
-                              "size-3 rounded-full border-2",
-                              selectedDepartment.insurancePolicyMode === 'EXCEPT'
-                                ? "border-primary bg-primary"
-                                : "border-muted-foreground/40 bg-transparent"
-                            )} />
+                          <div className="flex items-center gap-2 min-w-0">
+                            <ShieldAlert className="h-4 w-4 text-amber-500 shrink-0" />
+                            <span className="text-xs font-semibold truncate">Exempt Selected</span>
                           </div>
-                          <p className="text-xs text-muted-foreground leading-relaxed">
-                            All clinic insurances apply EXCEPT the specific insurance providers blacklisted/exempted below.
-                          </p>
-                        </div>
+                          <HoverHint text="All clinic insurances apply except the specific providers blacklisted below." />
+                        </button>
                       </div>
                     </div>
 
-                    {/* Mode Explanations & Active Policies Management */}
                     {selectedDepartment.insurancePolicyMode === 'ALL' ? (
-                      <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-4 flex items-start gap-3">
-                        <Shield className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                        <div>
-                          <p className="text-sm font-semibold text-emerald-900 dark:text-emerald-100">
-                            Universal Insurance Coverage Enabled
-                          </p>
-                          <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5">
-                            Patients with any valid insurance scheme can receive covered services in this department. To restrict coverage or blacklist specific insurers, select &quot;Only Selected&quot; or &quot;Exempt Selected&quot; above.
-                          </p>
-                        </div>
+                      <div className="rounded-xl border border-dashed border-emerald-500/30 bg-emerald-500/5 px-4 py-3 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                        <Shield className="h-4 w-4 shrink-0" />
+                        <span>All clinic insurance schemes are accepted in this department.</span>
                       </div>
                     ) : (
-                      <div className="space-y-4 pt-2">
-                        {/* Search & Add Insurance Provider */}
-                        <div className="rounded-xl border border-border/70 bg-muted/20 p-4 space-y-3">
-                          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                      <div className="space-y-3 pt-1">
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                          <div className="flex-1">
+                            <InsuranceAutocomplete
+                              insurances={availableInsurances.filter((insurance) =>
+                                !(selectedDepartment.insurancePolicies || []).some(
+                                  (existing) => String(existing.id) === String(insurance.id),
+                                ),
+                              )}
+                              selectedInsuranceId={selectedInsuranceId}
+                              onInsuranceSelect={(id, insurance) => {
+                                setSelectedInsuranceId(id)
+                                setSelectedInsurance(insurance || null)
+                              }}
+                              placeholder={insurancesLoading ? 'Loading insurance providers…' : 'Search insurance provider…'}
+                              disabled={insurancesLoading || policiesUpdating}
+                              className="w-full"
+                              showSelectionChip={false}
+                            />
+                          </div>
+                          <Button
+                            size="sm"
+                            onClick={handleAddInsurancePolicy}
+                            disabled={!selectedInsuranceId || policiesUpdating}
+                            className="h-9 rounded-xl shrink-0"
+                          >
+                            <Plus className="h-3.5 w-3.5 mr-1" />
+                            {policiesUpdating ? 'Updating…' : 'Add'}
+                          </Button>
+                        </div>
+                        {renderInsuranceChip(selectedInsurance, () => {
+                          setSelectedInsuranceId('')
+                          setSelectedInsurance(null)
+                        })}
+
+                        {(selectedDepartment.insurancePolicies || []).length === 0 ? (
+                          <div className="text-center py-6 border border-dashed rounded-xl bg-muted/10 text-xs text-muted-foreground">
                             {selectedDepartment.insurancePolicyMode === 'ONLY'
-                              ? 'Add Allowed Insurance Provider'
-                              : 'Add Exempted Insurance Provider'}
-                          </p>
-                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                            <div className="flex-1">
-                              <InsuranceAutocomplete
-                                insurances={availableInsurances.filter((insurance) =>
-                                  !(selectedDepartment.insurancePolicies || []).some(
-                                    (existing) => String(existing.id) === String(insurance.id)
-                                  )
-                                )}
-                                selectedInsuranceId={selectedInsuranceId}
-                                onInsuranceSelect={(id, insurance) => {
-                                  setSelectedInsuranceId(id)
-                                  setSelectedInsurance(insurance || null)
-                                }}
-                                placeholder={insurancesLoading ? 'Loading insurance providers...' : 'Search insurance by name or acronym...'}
-                                disabled={insurancesLoading || policiesUpdating}
-                                className="w-full"
-                                showSelectionChip={false}
-                              />
-                            </div>
-                            <Button
-                              onClick={handleAddInsurancePolicy}
-                              disabled={!selectedInsuranceId || policiesUpdating}
-                              className="rounded-xl shrink-0"
-                            >
-                              <Plus className="h-4 w-4 mr-1.5" />
-                              {policiesUpdating ? 'Updating…' : 'Add Policy'}
-                            </Button>
+                              ? 'No allowed insurances added yet.'
+                              : 'No exempted insurances added yet.'}
                           </div>
-                          {renderInsuranceChip(selectedInsurance, () => {
-                            setSelectedInsuranceId('')
-                            setSelectedInsurance(null)
-                          })}
-                        </div>
-
-                        {/* List of Configured Policies */}
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between">
-                            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                              Configured Policies ({(selectedDepartment.insurancePolicies || []).length})
-                            </p>
-                          </div>
-
-                          {(selectedDepartment.insurancePolicies || []).length === 0 ? (
-                            <div className="text-center py-8 border border-dashed rounded-xl bg-muted/10 space-y-2">
-                              <ShieldAlert className="h-8 w-8 text-muted-foreground mx-auto" />
-                              <p className="text-sm font-medium">No insurance policies configured</p>
-                              <p className="text-xs text-muted-foreground">
-                                {selectedDepartment.insurancePolicyMode === 'ONLY'
-                                  ? 'No insurances will be accepted until you add at least one allowed policy above.'
-                                  : 'No insurances are currently exempted. All clinic insurances will apply.'}
-                              </p>
-                            </div>
-                          ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                              {(selectedDepartment.insurancePolicies || []).map((insurance) => (
-                                <div
-                                  key={insurance.id}
-                                  className="flex items-center justify-between p-3 rounded-xl border border-border/70 bg-card hover:bg-muted/30 transition-colors"
-                                >
-                                  <div className="flex items-center gap-2.5 overflow-hidden">
-                                    <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-xs shrink-0">
-                                      {insurance.acronym?.substring(0, 3) || 'INS'}
-                                    </div>
-                                    <div className="truncate">
-                                      <p className="text-sm font-medium text-foreground truncate">
-                                        {insurance.insuranceName || insurance.name}
-                                      </p>
-                                      {insurance.acronym && (
-                                        <p className="text-xs text-muted-foreground">{insurance.acronym}</p>
-                                      )}
-                                    </div>
-                                  </div>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-8 w-8 rounded-full text-muted-foreground hover:text-destructive hover:bg-destructive/10 shrink-0"
-                                    disabled={policiesUpdating}
-                                    onClick={() => handleRemoveInsurancePolicy(insurance.id)}
-                                  >
-                                    <X className="h-4 w-4" />
-                                  </Button>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {(selectedDepartment.insurancePolicies || []).map((insurance) => (
+                              <div
+                                key={insurance.id}
+                                className="flex items-center justify-between px-3 py-2 rounded-xl border border-border/70 bg-muted/20"
+                              >
+                                <div className="flex items-center gap-2 overflow-hidden">
+                                  <span className="px-1.5 py-0.5 rounded-md bg-primary/10 text-primary font-bold text-[10px] shrink-0">
+                                    {insurance.acronym?.substring(0, 4) || 'INS'}
+                                  </span>
+                                  <span className="text-xs font-medium text-foreground truncate">
+                                    {insurance.insuranceName || insurance.name}
+                                  </span>
                                 </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 rounded-full text-muted-foreground hover:text-destructive hover:bg-destructive/10 shrink-0"
+                                  disabled={policiesUpdating}
+                                  onClick={() => handleRemoveInsurancePolicy(insurance.id)}
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </Button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </CardContent>
@@ -1064,18 +1116,9 @@ export default function DepartmentsPage() {
               {/* ------------------------------------------------------------- */}
               {/* TAB 3: PROFILES                                               */}
               {/* ------------------------------------------------------------- */}
-              <TabsContent value="profiles" className="space-y-6">
+              <TabsContent value="profiles">
                 <Card className="border-border/70 shadow-sm">
-                  <CardHeader>
-                    <CardTitle className="text-lg flex items-center gap-2">
-                      <Layers className="h-5 w-5 text-primary" />
-                      Department Profiles & Product Packages
-                    </CardTitle>
-                    <CardDescription>
-                      Profiles bundle standard consultations, lab investigations, or diagnostic services together for rapid encounter ordering.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
+                  <CardContent className="p-5">
                     <DepartmentProfilesPanel
                       department={selectedDepartment}
                       products={products}
@@ -1087,274 +1130,407 @@ export default function DepartmentsPage() {
               </TabsContent>
 
               {/* ------------------------------------------------------------- */}
-              {/* TAB 4: FORMS MANAGEMENT                                       */}
+              {/* TAB 4: FORMS MANAGEMENT (omitted for Laboratory)              */}
               {/* ------------------------------------------------------------- */}
-              <TabsContent value="forms" className="space-y-6">
-                <Card className="border-border/70 shadow-sm">
-                  <CardHeader>
-                    <CardTitle className="text-lg flex items-center gap-2">
-                      <FileText className="h-5 w-5 text-primary" />
-                      Department Clinical Forms
-                    </CardTitle>
-                    <CardDescription>
-                      Attach and manage digital medical forms, intake questionnaires, and clinical assessment templates for {selectedDepartment.name}.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <DepartmentFormsPanel
-                      departmentId={String(selectedDepartment.id)}
-                      departmentName={selectedDepartment.name}
-                    />
-                  </CardContent>
-                </Card>
-              </TabsContent>
+              {selectedDepartment.kind !== DepartmentKind.LABORATORY && (
+                <TabsContent value="forms">
+                  <Card className="border-border/70 shadow-sm">
+                    <CardContent className="p-5">
+                      <DepartmentFormsPanel
+                        departmentId={String(selectedDepartment.id)}
+                        departmentName={selectedDepartment.name}
+                      />
+                    </CardContent>
+                  </Card>
+                </TabsContent>
+              )}
             </Tabs>
+            </TooltipProvider>
           </div>
         )}
 
         {/* ========================================================================= */}
-        {/* ADD DEPARTMENT MODAL                                                      */}
+        {/* ADD DEPARTMENT 3-STEP WIZARD MODAL                                        */}
         {/* ========================================================================= */}
         <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
-          <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-hidden backdrop-blur-2xl bg-card/95 dark:bg-card/95 text-card-foreground border border-border/80 rounded-3xl shadow-2xl p-3 flex flex-col">
-            <div className="flex-1 overflow-hidden bg-[#FBF2ED] dark:bg-slate-900 border border-border/40 dark:border-slate-800 rounded-2xl p-6 flex flex-col shadow-lg">
-              <DialogHeader>
-                <DialogTitle className="text-xl font-bold text-foreground">Add New Department</DialogTitle>
-                <DialogDescription>
-                  Create a new clinical or service department in the hospital system.
-                </DialogDescription>
+          <DialogContent className="w-[95vw] sm:max-w-xl max-h-[85vh] flex flex-col p-0 overflow-hidden rounded-2xl bg-card text-card-foreground border border-border/80 shadow-2xl">
+            <TooltipProvider delayDuration={150}>
+              {/* Compact Header & Stepper */}
+              <DialogHeader className="px-5 pt-4 pb-3 border-b border-border/60 space-y-2.5">
+                <DialogTitle className="text-base font-bold text-foreground">New Department</DialogTitle>
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      { num: 1 as const, label: 'Basics', icon: Building2 },
+                      {
+                        num: 2 as const,
+                        label: departmentInsuranceIds.length > 0 ? `Insurance (${departmentInsuranceIds.length})` : 'Insurance',
+                        icon: ShieldCheck,
+                      },
+                      {
+                        num: 3 as const,
+                        label: departmentProductIds.length > 0 ? `Profile (${departmentProductIds.length})` : 'Profile',
+                        icon: Layers,
+                      },
+                    ]
+                  ).map((s, idx) => {
+                    const Icon = s.icon
+                    const active = createStep === s.num
+                    const completed = createStep > s.num
+                    const step1Ok = Boolean(departmentName.trim() && !createDuplicateNameMsg)
+                    const canJump = s.num === 1 || step1Ok
+                    return (
+                      <div key={s.num} className="flex items-center flex-1 min-w-0">
+                        <button
+                          type="button"
+                          disabled={!canJump}
+                          onClick={() => canJump && setCreateStep(s.num)}
+                          className={cn(
+                            'flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium w-full transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed',
+                            active
+                              ? 'bg-primary text-primary-foreground shadow-xs'
+                              : completed
+                                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-muted/50 text-muted-foreground hover:bg-muted',
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'h-4 w-4 rounded-full text-[10px] font-bold flex items-center justify-center shrink-0',
+                              active
+                                ? 'bg-white/20 text-white'
+                                : completed
+                                  ? 'bg-emerald-500 text-white'
+                                  : 'bg-background text-muted-foreground',
+                            )}
+                          >
+                            {completed ? <Check className="h-2.5 w-2.5" /> : s.num}
+                          </span>
+                          <Icon className="h-3.5 w-3.5 shrink-0 hidden sm:block" />
+                          <span className="truncate">{s.label}</span>
+                        </button>
+                        {idx < 2 && <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/40 mx-0.5 shrink-0" />}
+                      </div>
+                    )
+                  })}
+                </div>
               </DialogHeader>
 
-              <div className="flex-1 overflow-y-auto pr-2 space-y-5 my-4 scrollbar-thin">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-muted-foreground">Department Name *</label>
-                  <Input
-                    value={departmentName}
-                    onChange={(e) => setDepartmentName(e.target.value)}
-                    placeholder="e.g. Ophthalmology, Maternity, Biochemistry"
-                    className="rounded-xl bg-white dark:bg-slate-950"
-                  />
-                </div>
-
-                {/* Nursing Capability Switch */}
-                <div className="flex items-center justify-between rounded-xl border border-border/60 bg-white dark:bg-slate-950 p-4 shadow-sm">
-                  <div className="pr-4">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Nursing Features</p>
-                    <p className="text-sm font-medium text-foreground">Enable nursing station & triage</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      Enables triage vital signs recording, queue management, and nursing observation notes.
-                    </p>
-                  </div>
-                  <Switch checked={departmentNursing} onCheckedChange={(v: boolean) => setDepartmentNursing(v)} />
-                </div>
-
-                {/* Request Workflow Role (mutually exclusive) */}
-                <div className="rounded-xl border border-border/60 bg-white dark:bg-slate-950 p-4 shadow-sm space-y-3">
-                  <div>
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Request Workflow Mode</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      Choose whether this department initiates patient orders or fulfills incoming service requests.
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDepartmentRequestsProducts(true)
-                        setDepartmentSupportRequests(false)
-                      }}
-                      className={cn(
-                        "flex flex-col text-left p-3.5 rounded-xl border transition-all cursor-pointer",
-                        departmentRequestsProducts && !departmentSupportRequests
-                          ? "border-primary bg-primary/5 dark:bg-primary/10 ring-1 ring-primary shadow-xs"
-                          : "border-border/60 hover:border-border bg-background/50"
-                      )}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-semibold text-foreground">Order / Request Products</span>
-                        <span className={cn(
-                          "size-2 rounded-full",
-                          departmentRequestsProducts && !departmentSupportRequests ? "bg-primary" : "bg-muted-foreground/30"
-                        )} />
+              {/* Step Body */}
+              <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+                {createStep === 1 && (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="flex items-center gap-1 text-xs font-medium text-muted-foreground whitespace-nowrap">
+                          <span>Department Name <span className="text-destructive">*</span></span>
+                        </label>
+                        <Input
+                          value={departmentName}
+                          onChange={(e) => setDepartmentName(e.target.value)}
+                          placeholder="e.g. Ophthalmology, Central Lab"
+                          className={cn('h-9 rounded-xl text-xs', createDuplicateNameMsg && 'border-destructive')}
+                        />
+                        {createDuplicateNameMsg && (
+                          <p className="text-[11px] text-destructive font-medium">{createDuplicateNameMsg}</p>
+                        )}
                       </div>
-                      <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed">
-                        Clinical unit (e.g. OPD, Consultation) where doctors prescribe and order tests/medications.
-                      </p>
-                    </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDepartmentRequestsProducts(false)
-                        setDepartmentSupportRequests(true)
-                      }}
-                      className={cn(
-                        "flex flex-col text-left p-3.5 rounded-xl border transition-all cursor-pointer",
-                        departmentSupportRequests
-                          ? "border-primary bg-primary/5 dark:bg-primary/10 ring-1 ring-primary shadow-xs"
-                          : "border-border/60 hover:border-border bg-background/50"
-                      )}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-semibold text-foreground">Fulfill Support Requests</span>
-                        <span className={cn(
-                          "size-2 rounded-full",
-                          departmentSupportRequests ? "bg-primary" : "bg-muted-foreground/30"
-                        )} />
+                      <div className="space-y-1">
+                        <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground whitespace-nowrap">
+                          <span>Department Kind <span className="text-destructive">*</span></span>
+                          <HoverHint text={getKindMeta(departmentKind).hint} />
+                        </label>
+                        <Select
+                          value={departmentKind}
+                          onValueChange={(v) => {
+                            const nextKind = v as DepartmentKind
+                            setDepartmentKind(nextKind)
+                            if (
+                              nextKind === DepartmentKind.LABORATORY ||
+                              nextKind === DepartmentKind.IMAGING ||
+                              nextKind === DepartmentKind.PHARMACY ||
+                              nextKind === DepartmentKind.PROCEDURE_ROOM
+                            ) {
+                              setDepartmentSupportRequests(true)
+                              setDepartmentRequestsProducts(false)
+                            } else {
+                              setDepartmentSupportRequests(false)
+                              setDepartmentRequestsProducts(true)
+                            }
+                            if (nextKind === DepartmentKind.TRIAGE || nextKind === DepartmentKind.WARD) {
+                              setDepartmentNursing(true)
+                            } else if (nextKind === DepartmentKind.LABORATORY) {
+                              setDepartmentNursing(false)
+                            }
+                          }}
+                        >
+                          <SelectTrigger size="sm" className="h-9 w-full rounded-xl text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {DEPARTMENT_KIND_OPTIONS.map((opt) => (
+                              <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                                {opt.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       </div>
-                      <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed">
-                        Service unit (e.g. Laboratory, Pharmacy, Radiology) that fulfills incoming support requests.
-                      </p>
-                    </button>
-                  </div>
-                </div>
+                    </div>
 
-                {/* Insurance Policy Mode (Optional) */}
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-muted-foreground">Initial Insurance Policy Mode (Optional)</label>
-                  <Select value={departmentInsurancePolicyMode} onValueChange={setDepartmentInsurancePolicyMode}>
-                    <SelectTrigger className="rounded-xl bg-white dark:bg-slate-950">
-                      <SelectValue placeholder="Default (All insurances apply)" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="ALL">All insurances apply</SelectItem>
-                      <SelectItem value="ONLY">Only selected insurances apply</SelectItem>
-                      <SelectItem value="EXCEPT">Selected insurances are exempted</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
+                    {/* Compact Workflow Role Toggle */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                        <span>Workflow Mode</span>
+                        <HoverHint text="Choose whether clinicians here initiate orders (OPD/Clinics) or fulfill incoming requests (Lab, Pharmacy, Imaging)." />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDepartmentRequestsProducts(true)
+                            setDepartmentSupportRequests(false)
+                          }}
+                          className={cn(
+                            'flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-left transition cursor-pointer',
+                            departmentRequestsProducts && !departmentSupportRequests
+                              ? 'border-primary bg-primary/8 text-foreground ring-1 ring-primary/40'
+                              : 'border-border/70 bg-muted/20 text-muted-foreground hover:border-border hover:text-foreground',
+                          )}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Stethoscope className="h-4 w-4 text-sky-500 shrink-0" />
+                            <span className="text-xs font-semibold truncate">Order Products</span>
+                          </div>
+                          <HoverHint text="Clinical unit (OPD, Consultation) where doctors prescribe and order tests or medications." />
+                        </button>
 
-                {/* Optional Initial Profile */}
-                <div className="space-y-3 rounded-xl border border-border/60 bg-white dark:bg-slate-950 p-4 shadow-sm">
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-muted-foreground">Initial Profile (Optional)</label>
-                    <p className="text-[12px] text-muted-foreground">
-                      Create an initial product package profile for this department.
-                    </p>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-muted-foreground">Profile Name</label>
-                    <Input
-                      value={departmentProfileName}
-                      onChange={(e) => setDepartmentProfileName(e.target.value)}
-                      placeholder="Default"
-                      className="rounded-xl bg-white dark:bg-slate-950"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <ProductAutocomplete
-                      products={modalAvailableProducts}
-                      selectedProductId={pendingProductId}
-                      onProductSelect={(id, product) => {
-                        setPendingProductId(id)
-                        setPendingProduct(product || null)
-                      }}
-                      placeholder={productsLoading ? 'Loading products...' : 'Search products to bundle...'}
-                      disabled={productsLoading}
-                      className="flex-1"
-                    />
-                    <Button type="button" size="sm" onClick={handleAddModalProduct} disabled={!pendingProductId}>
-                      Add
-                    </Button>
-                  </div>
-                  <div className="space-y-2 max-h-[150px] overflow-y-auto pr-1 scrollbar-thin">
-                    {departmentProductIds.map((productId) => {
-                      const product =
-                        pickedProducts[productId] ||
-                        products.find((item: Product) => String(item.id) === productId)
-                      return (
-                        <div key={productId} className="flex items-center justify-between rounded-lg border px-3 py-2 bg-muted/20">
-                          <span className="text-sm font-medium">{product?.name || productId}</span>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            className="rounded-full h-7 w-7"
-                            onClick={() => handleRemoveModalProduct(productId)}
-                          >
-                            <X className="h-4 w-4" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDepartmentRequestsProducts(false)
+                            setDepartmentSupportRequests(true)
+                          }}
+                          className={cn(
+                            'flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-left transition cursor-pointer',
+                            departmentSupportRequests
+                              ? 'border-primary bg-primary/8 text-foreground ring-1 ring-primary/40'
+                              : 'border-border/70 bg-muted/20 text-muted-foreground hover:border-border hover:text-foreground',
+                          )}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <FlaskConical className="h-4 w-4 text-indigo-500 shrink-0" />
+                            <span className="text-xs font-semibold truncate">Fulfill Requests</span>
+                          </div>
+                          <HoverHint text="Service unit (Laboratory, Pharmacy, Imaging) that receives and fulfills incoming service orders." />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Compact High-Contrast Nursing Switch (hidden for Laboratory) */}
+                    {departmentKind !== DepartmentKind.LABORATORY && (
+                      <div className="flex items-center justify-between rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <HeartPulse className="h-4 w-4 text-emerald-500 shrink-0" />
+                          <span className="text-xs font-semibold text-foreground">Nursing Station &amp; Triage</span>
+                          <HoverHint text="Enables triage vital signs recording (BP, Pulse, SpO2, Temp), nursing queues, and nursing observation notes." />
+                        </div>
+                        <Switch
+                          checked={departmentNursing}
+                          onCheckedChange={(v: boolean) => setDepartmentNursing(v)}
+                          className="data-[state=unchecked]:bg-slate-300 dark:data-[state=unchecked]:bg-slate-600"
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {createStep === 2 && (
+                  <div className="space-y-3.5">
+                    <div className="space-y-1">
+                      <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                        <span>Insurance Policy Mode</span>
+                        <HoverHint text="Control which insurance providers are accepted in this department. Leave as All if every insurance applies." />
+                      </label>
+                      <Select
+                        value={departmentInsurancePolicyMode || 'ALL'}
+                        onValueChange={setDepartmentInsurancePolicyMode}
+                      >
+                        <SelectTrigger size="sm" className="h-9 w-full rounded-xl text-xs">
+                          <SelectValue placeholder="All insurances apply" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="ALL" className="text-xs">All insurances apply</SelectItem>
+                          <SelectItem value="ONLY" className="text-xs">Only selected insurances apply</SelectItem>
+                          <SelectItem value="EXCEPT" className="text-xs">All except selected insurances</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {departmentInsurancePolicyMode && departmentInsurancePolicyMode !== 'ALL' ? (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center gap-2">
+                          <InsuranceAutocomplete
+                            insurances={modalAvailableInsurances.filter(
+                              (insurance) => !departmentInsuranceIds.includes(String(insurance.id)),
+                            )}
+                            selectedInsuranceId={pendingInsuranceId}
+                            onInsuranceSelect={(id, insurance) => {
+                              setPendingInsuranceId(id)
+                              setPendingInsurance(insurance || null)
+                            }}
+                            placeholder={insurancesLoading ? 'Loading insurances…' : 'Search insurance provider…'}
+                            disabled={insurancesLoading}
+                            className="flex-1"
+                            showSelectionChip={false}
+                          />
+                          <Button type="button" size="sm" className="h-9" onClick={handleAddModalInsurance} disabled={!pendingInsuranceId}>
+                            Add
                           </Button>
                         </div>
-                      )
-                    })}
-                    {departmentProductIds.length === 0 && (
-                      <p className="text-xs text-muted-foreground">No initial products added.</p>
+                        {renderInsuranceChip(pendingInsurance, () => {
+                          setPendingInsuranceId('')
+                          setPendingInsurance(null)
+                        })}
+                        <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                          {departmentInsuranceIds.map((insuranceId) => {
+                            const insurance =
+                              pickedInsurances[insuranceId] ||
+                              insurances.find((item: InsuranceProvider) => String(item.id) === insuranceId)
+                            return (
+                              <div key={insuranceId} className="flex items-center justify-between rounded-lg border border-border/70 px-3 py-1.5 bg-muted/20 text-xs">
+                                <span className="font-medium truncate">
+                                  {insurance?.insuranceName || insurance?.name || insuranceId}
+                                </span>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  className="rounded-full h-6 w-6 shrink-0"
+                                  onClick={() => handleRemoveModalInsurance(insuranceId)}
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </Button>
+                              </div>
+                            )
+                          })}
+                          {departmentInsuranceIds.length === 0 && (
+                            <p className="text-xs text-muted-foreground py-2 text-center">No insurances selected yet.</p>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-dashed border-border/80 bg-muted/20 px-4 py-5 text-center text-xs text-muted-foreground">
+                        All clinic insurance providers will be accepted by default.
+                      </div>
                     )}
                   </div>
-                </div>
+                )}
 
-                {/* Optional Initial Insurance Providers */}
-                {departmentInsurancePolicyMode && departmentInsurancePolicyMode !== 'ALL' && (
-                  <div className="space-y-3 rounded-xl border border-border/60 bg-white dark:bg-slate-950 p-4 shadow-sm">
-                    <label className="text-xs font-semibold text-muted-foreground">Initial Insurance Providers</label>
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2">
-                        <InsuranceAutocomplete
-                          insurances={modalAvailableInsurances.filter(
-                            (insurance) => !departmentInsuranceIds.includes(String(insurance.id))
-                          )}
-                          selectedInsuranceId={pendingInsuranceId}
-                          onInsuranceSelect={(id, insurance) => {
-                            setPendingInsuranceId(id)
-                            setPendingInsurance(insurance || null)
-                          }}
-                          placeholder={insurancesLoading ? 'Loading insurances...' : 'Search insurances...'}
-                          disabled={insurancesLoading}
-                          className="flex-1"
-                          showSelectionChip={false}
-                        />
-                        <Button type="button" size="sm" onClick={handleAddModalInsurance} disabled={!pendingInsuranceId}>
-                          Add
-                        </Button>
-                      </div>
-                      {renderInsuranceChip(pendingInsurance, () => {
-                        setPendingInsuranceId('')
-                        setPendingInsurance(null)
-                      })}
+                {createStep === 3 && (
+                  <div className="space-y-3.5">
+                    <div className="space-y-1">
+                      <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                        <span>Initial Profile Name (Optional)</span>
+                        <HoverHint text="Bundles default billable products/consultations automatically attached when routing a patient to this department." />
+                      </label>
+                      <Input
+                        value={departmentProfileName}
+                        onChange={(e) => setDepartmentProfileName(e.target.value)}
+                        placeholder="Default"
+                        className="h-9 rounded-xl text-xs"
+                      />
                     </div>
-                    <div className="space-y-2 max-h-[150px] overflow-y-auto pr-1 scrollbar-thin">
-                      {departmentInsuranceIds.map((insuranceId) => {
-                        const insurance =
-                          pickedInsurances[insuranceId] ||
-                          insurances.find((item: InsuranceProvider) => String(item.id) === insuranceId)
+
+                    <div className="flex items-center gap-2">
+                      <ProductAutocomplete
+                        products={modalAvailableProducts}
+                        selectedProductId={pendingProductId}
+                        onProductSelect={(id, product) => {
+                          setPendingProductId(id)
+                          setPendingProduct(product || null)
+                        }}
+                        placeholder={productsLoading ? 'Loading products…' : 'Search products to bundle…'}
+                        disabled={productsLoading}
+                        className="flex-1"
+                      />
+                      <Button type="button" size="sm" className="h-9" onClick={handleAddModalProduct} disabled={!pendingProductId}>
+                        Add
+                      </Button>
+                    </div>
+
+                    <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                      {departmentProductIds.map((productId) => {
+                        const product =
+                          pickedProducts[productId] ||
+                          products.find((item: Product) => String(item.id) === productId)
                         return (
-                          <div key={insuranceId} className="flex items-center justify-between rounded-lg border px-3 py-2 bg-muted/20">
-                            <span className="text-sm font-medium">
-                              {insurance?.insuranceName || insurance?.name || insuranceId}
-                            </span>
+                          <div key={productId} className="flex items-center justify-between rounded-lg border border-border/70 px-3 py-1.5 bg-muted/20 text-xs">
+                            <span className="font-medium truncate">{product?.name || productId}</span>
                             <Button
                               type="button"
-                              variant="outline"
+                              variant="ghost"
                               size="icon"
-                              className="rounded-full h-7 w-7"
-                              onClick={() => handleRemoveModalInsurance(insuranceId)}
+                              className="rounded-full h-6 w-6 shrink-0"
+                              onClick={() => handleRemoveModalProduct(productId)}
                             >
-                              <X className="h-4 w-4" />
+                              <X className="h-3.5 w-3.5" />
                             </Button>
                           </div>
                         )
                       })}
-                      {departmentInsuranceIds.length === 0 && (
-                        <p className="text-xs text-muted-foreground">No initial insurances selected.</p>
+                      {departmentProductIds.length === 0 && (
+                        <div className="rounded-xl border border-dashed border-border/80 bg-muted/20 px-4 py-5 text-center text-xs text-muted-foreground">
+                          Optional — skip to create now and add profiles later.
+                        </div>
                       )}
                     </div>
                   </div>
                 )}
               </div>
 
-              <div className="flex justify-end gap-3 pt-4 border-t border-border/30 sticky bottom-0 bg-background/95 dark:bg-slate-900/95 -mx-2 px-2 pb-2">
-                <Button variant="outline" onClick={() => setIsCreateModalOpen(false)} className="rounded-full px-5">
-                  Cancel
-                </Button>
+              {/* Wizard Footer */}
+              <div className="px-5 py-3 border-t border-border/60 flex items-center justify-between gap-2 bg-muted/20">
                 <Button
-                  onClick={handleCreateDepartment}
-                  disabled={creating || !departmentName.trim()}
-                  className="rounded-full px-6 bg-gradient-to-r from-[#25D2D8] via-[#5F77E8] to-[#3CAAD8] hover:opacity-90 text-white shadow-md"
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => (createStep === 1 ? setIsCreateModalOpen(false) : setCreateStep((s) => (s - 1) as 1 | 2 | 3))}
                 >
-                  {creating ? 'Creating…' : 'Create Department'}
+                  {createStep === 1 ? (
+                    'Cancel'
+                  ) : (
+                    <>
+                      <ChevronLeft className="h-3.5 w-3.5 mr-1" /> Back
+                    </>
+                  )}
                 </Button>
+
+                <div className="flex items-center gap-2">
+                  {createStep < 3 ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={createStep === 1 && (!departmentName.trim() || Boolean(createDuplicateNameMsg))}
+                      onClick={() => setCreateStep((s) => (s + 1) as 1 | 2 | 3)}
+                    >
+                      Next <ChevronRight className="h-3.5 w-3.5 ml-1" />
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={handleCreateDepartment}
+                      disabled={creating || !departmentName.trim() || Boolean(createDuplicateNameMsg)}
+                    >
+                      <Check className="h-3.5 w-3.5 mr-1" />
+                      {creating ? 'Creating…' : 'Create Department'}
+                    </Button>
+                  )}
+                </div>
               </div>
-            </div>
+            </TooltipProvider>
           </DialogContent>
         </Dialog>
       </main>

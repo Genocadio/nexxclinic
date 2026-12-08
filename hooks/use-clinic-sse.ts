@@ -25,6 +25,7 @@ export interface ClinicSseEvent {
     | "VISIT_INSURANCE_CHANGED"
     | "VISIT_VITALS_CHANGED"
     | "VISIT_PRESENCE_CHANGED"
+    | "LAB_RESULTS_RELEASED"
     | "USER_CREATED"
     | "USER_UPDATED"
     | "PING"
@@ -205,6 +206,34 @@ export function useClinicSse() {
               ) {
                 queriesToRefetch.push("GetVisit", "GetVisits")
               }
+              if (eventType === "LAB_RESULTS_RELEASED") {
+                queriesToRefetch.push("GetVisit", "GetVisits")
+                const userRoles = doctor?.roles || []
+                const isClinicalStaff = userRoles.some((r) =>
+                  ["CLINICIAN", "DOCTOR", "NURSE", "ADMIN", "MANAGER", "CLINIC_ADMIN"].includes(r)
+                )
+                if (isClinicalStaff && data.actorId !== doctor?.id) {
+                  playNoteNotificationSound()
+                  const patientLabel = data.patientName || "Patient"
+                  const orderNumber = typeof data.metadata?.orderNumber === "string" ? data.metadata.orderNumber : ""
+                  const hasCritical = Boolean(data.metadata?.hasCriticalFindings)
+                  const isAmendment = Boolean(data.metadata?.isAmendment)
+                  const toastId = `lab-results-${data.visitId || data.eventId}-${data.metadata?.orderId || ""}`
+                  const prefix = isAmendment ? "Amended lab results" : "Lab results ready"
+                  const suffix = orderNumber ? ` (${orderNumber})` : ""
+                  if (hasCritical) {
+                    toast.warning(`Critical ${prefix.toLowerCase()} for ${patientLabel}${suffix}`, {
+                      toastId,
+                      autoClose: 8000,
+                    })
+                  } else {
+                    toast.success(`${prefix} for ${patientLabel}${suffix}`, {
+                      toastId,
+                      autoClose: 6000,
+                    })
+                  }
+                }
+              }
             }
 
             if (queriesToRefetch.length > 0) {
@@ -233,6 +262,7 @@ export function useClinicSse() {
           "VISIT_INSURANCE_CHANGED",
           "VISIT_VITALS_CHANGED",
           "VISIT_PRESENCE_CHANGED",
+          "LAB_RESULTS_RELEASED",
           "USER_CREATED",
           "USER_UPDATED",
         ]

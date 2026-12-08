@@ -220,8 +220,11 @@ export function checkSessionAndRefreshToken(): void {
 export function initAuthSessionManager(): () => void {
   if (typeof window === "undefined") return () => {}
 
-  // Record initial activity on load
-  recordUserActivity(true)
+  // Only record initial activity if the user has a valid non-inactive session;
+  // mount-time expiry/inactivity logout is handled cleanly by AuthProvider + AuthGate.
+  if (localStorage.getItem(STORAGE_KEY_AUTH_TOKEN) && !isUserInactiveFor()) {
+    recordUserActivity(true)
+  }
 
   const handleActivity = () => {
     recordUserActivity(false)
@@ -245,11 +248,13 @@ export function initAuthSessionManager(): () => void {
     checkSessionAndRefreshToken()
   }, CHECK_INTERVAL_MS)
 
-  // Listen to visibility change: when tab becomes visible after sleep, check immediately
+  // Listen to visibility change: check expiry/inactivity FIRST before recording activity
   const handleVisibilityChange = () => {
     if (document.visibilityState === "visible") {
-      recordUserActivity(false)
       checkSessionAndRefreshToken()
+      if (localStorage.getItem(STORAGE_KEY_AUTH_TOKEN)) {
+        recordUserActivity(false)
+      }
     }
   }
   document.addEventListener("visibilitychange", handleVisibilityChange)

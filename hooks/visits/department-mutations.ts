@@ -1,4 +1,4 @@
-import { useMutation } from "@apollo/client";
+import { gql, useMutation } from "@apollo/client";
 import { useAuth } from "@/lib/auth-context";
 import {
   ADD_PRODUCT_TO_VISIT_DEPARTMENT_MUTATION,
@@ -246,7 +246,12 @@ export function useAddChildVisitDepartment() {
   const addChildVisitDepartment = async (input: {
     parentVisitDepartmentId: string;
     departmentId: string;
-    products: Array<{ productId: string; quantity: number }>;
+    products: Array<{
+      productId: string;
+      quantity: number;
+      source?: "USER" | "PROFILE" | "LAB_EXAM";
+      labExaminationId?: string;
+    }>;
     processorId?: string;
   }): Promise<ApiResponse<any>> => {
     try {
@@ -259,6 +264,8 @@ export function useAddChildVisitDepartment() {
             products: input.products.map((item) => ({
               productId: item.productId,
               quantity: item.quantity,
+              ...(item.source ? { source: item.source } : {}),
+              ...(item.labExaminationId ? { labExaminationId: item.labExaminationId } : {}),
             })),
             ...(effectiveProcessorId ? { processorId: effectiveProcessorId } : {}),
           },
@@ -349,6 +356,7 @@ export function useAddProductToVisitDepartment() {
     productId: string,
     quantity?: number,
     processorId?: string,
+    provenance?: { source?: "USER" | "PROFILE" | "LAB_EXAM"; labExaminationId?: string },
   ): Promise<ApiResponse<any>> => {
     try {
       const effectiveProcessorId = processorId || doctor?.id;
@@ -361,6 +369,8 @@ export function useAddProductToVisitDepartment() {
             quantity: quantity ?? 1,
             status: "PENDING",
             ...(effectiveProcessorId ? { processorId: effectiveProcessorId } : {}),
+            ...(provenance?.source ? { source: provenance.source } : {}),
+            ...(provenance?.labExaminationId ? { labExaminationId: provenance.labExaminationId } : {}),
           },
         },
       });
@@ -671,6 +681,31 @@ export function useUpdateProductQuantity() {
   };
 
   return { updateQuantity, loading, error };
+}
+
+const REMOVE_LAB_EXAM_PRODUCTS_MUTATION = gql`
+  mutation RemoveLabExamProducts($visitDepartmentId: ID!, $labExaminationId: ID!) {
+    removeLabExamProducts(visitDepartmentId: $visitDepartmentId, labExaminationId: $labExaminationId) {
+      status
+      message
+    }
+  }
+`;
+
+export function useRemoveLabExamProducts() {
+  const [mutation, { loading, error }] = useMutation(REMOVE_LAB_EXAM_PRODUCTS_MUTATION, {
+    refetchQueries: visitRefetchQueries,
+    awaitRefetchQueries: true,
+  });
+
+  const removeLabExamProducts = async (visitDepartmentId: string, labExaminationId: string) => {
+    const result = await mutation({
+      variables: { visitDepartmentId, labExaminationId },
+    });
+    return result.data?.removeLabExamProducts;
+  };
+
+  return { removeLabExamProducts, loading, error };
 }
 
 export function useUpdateProductStatus() {

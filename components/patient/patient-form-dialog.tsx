@@ -21,6 +21,7 @@ import type { Patient, Gender, Visit, PatientInsurance } from "@/lib/api-types"
 import type { UpdatePatientInput } from "@/lib/api-input-types"
 import type { RegisterPatientInput } from "@/hooks/patients/hooks"
 import { toast } from "react-toastify"
+import { Button } from "@/components/ui/button"
 import {
   sanitizeEmailOrPhoneInput,
   sanitizePhoneInput,
@@ -1030,6 +1031,7 @@ export default function PatientFormDialog({
             onVillageChange={handleVillageChange}
             onUpdateInsurance={updateInsurance}
             onRemoveInsurance={removeInsurance}
+            onAddInsurance={addInsurance}
             availableInsurances={insurances}
             loading={loading}
             fieldErrors={fieldErrors}
@@ -1038,45 +1040,26 @@ export default function PatientFormDialog({
           />
         </fieldset>
 
-        {/* Pinned actions: sticky so Add Insurance / Cancel / Register stay
-            visible whenever the form scrolls (small heights); settles at the
-            end when it fits. */}
-        <div className="sticky bottom-0 z-10 -mx-1 flex flex-col gap-2 border-t border-border/30 bg-card/95 px-1 pt-2 backdrop-blur-sm dark:bg-card/95 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:pt-3">
-          <button
+        {/* Pinned actions: centered Cancel / Register in a rounded card matching dialog corners */}
+        <div className="sticky bottom-0 z-10 flex flex-row items-center justify-center gap-3 rounded-2xl border border-border/50 bg-card/95 px-4 py-2.5 shadow-sm backdrop-blur-sm dark:bg-card/95">
+          <Button
             type="button"
-            onClick={addInsurance}
-            disabled={!canAddInsurance || loading}
-            title={
-              !canAddInsurance
-                ? "Please complete all required fields on the current insurance first"
-                : undefined
-            }
-            className={cn(
-              "rounded-full px-4 py-2 text-sm font-medium shadow-md transition-all duration-200 flex-1 sm:flex-none",
-              canAddInsurance
-                ? "bg-gradient-to-r from-[#25D2D8] via-[#5F77E8] to-[#3CAAD8] text-white hover:opacity-90 cursor-pointer"
-                : "bg-muted text-muted-foreground border border-border/60 opacity-60 cursor-not-allowed",
-            )}
+            variant="ghost"
+            size="sm"
+            onClick={() => (onRequestClose || onClose)()}
+            disabled={loading}
+            className="rounded-full px-5 whitespace-nowrap"
           >
-            + Add Insurance
-          </button>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-            <button
-              type="button"
-              onClick={onRequestClose || onClose}
-              disabled={loading}
-              className="rounded-full px-5 py-2 bg-background dark:bg-gray-900 border border-border/70 text-foreground hover:bg-muted/40 dark:hover:bg-muted/50 shadow-lg text-sm flex-1 sm:flex-none"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={loading}
-              className="rounded-full px-8 py-2 bg-gradient-to-r from-[#25D2D8] via-[#5F77E8] to-[#3CAAD8] text-white shadow-lg hover:opacity-90 transition-all duration-200 text-sm flex-1 sm:flex-none disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {submitLabel}
-            </button>
-          </div>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={loading}
+            className="rounded-full px-6 whitespace-nowrap"
+          >
+            {submitLabel}
+          </Button>
         </div>
       </form>
     </>

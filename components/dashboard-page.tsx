@@ -20,6 +20,7 @@ import {
   getDerivedVisitBillingStatus,
   getUnbilledVisitProductNames,
   getVisitDepartmentBillingStatus,
+  getVisitProductBillingState,
   visitHasBillableProducts,
   visitHasDepartmentReadyForBilling,
   visitHasUnbilledProducts,
@@ -28,7 +29,7 @@ import {
   isVisitSentForBillingOrEditing,
   isVisitStillUnderConsultation,
 } from "@/lib/visit-product-utils"
-import { useLazyQuery, useMutation } from "@apollo/client"
+import { useApolloClient, useLazyQuery, useMutation } from "@apollo/client"
 import { GET_BILL_BY_VISIT_QUERY, VISITS_QUERY } from "@/hooks/queries"
 import { FINALISE_VISIT_MUTATION } from "@/hooks/mutations/visits"
 import { mapGqlVisitListItem } from "@/lib/gql-mappers"
@@ -114,10 +115,15 @@ import {
   Calendar,
   Package,
   Shield,
+  FlaskConical,
+  Flag,
+  Play,
 } from "lucide-react"
+import { GET_CLINICAL_FLAGS_QUERY, type ClinicalFlagItem } from "@/hooks/clinical-flags/hooks"
 import { toast } from "react-toastify"
 import { hasRole } from "@/lib/role-utils"
 import { getDashboardQueueTabs } from "@/lib/dashboard-queue-tabs"
+import { listExaminations, listLabOrdersByVisit, listLabQueue, type LabExamination } from "@/lib/medlab-client"
 import { openInvoicePreview, resolveInvoiceUrl } from "@/lib/invoice-utils"
 const BillingPreviewSheet = dynamic(
   () => import("@/components/billing/billing-preview-sheet").then((m) => m.BillingPreviewSheet),
@@ -149,12 +155,83 @@ import {
   type AgeRangeType,
 } from "@/components/dashboard/dashboard-filter-card"
 import { useInsurances } from "@/hooks/insurances/hooks"
+import {
+  isLabVisitDepartment,
+  getLabDeptsForVisit,
+  isLabCompleted as isLabCompletedUtil,
+  isLabOnHold as isLabOnHoldUtil,
+  isLabInCare as isLabInCareUtil,
+  isLabNeedsMe as isLabNeedsMeUtil,
+  type MedlabRequestSummaryItem,
+} from "@/lib/lab-queue-utils"
+
+function VisitDateLabel({ visitDate }: { visitDate: string }) {
+  const [showFull, setShowFull] = useState(false)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current)
+    }
+  }, [])
+
+  const dateObj = new Date(visitDate)
+  const isValid = !Number.isNaN(dateObj.getTime())
+
+  const formatRelative = () => {
+    if (!isValid) return String(visitDate || "")
+    const now = new Date()
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    const yesterdayStart = new Date(todayStart)
+    yesterdayStart.setDate(yesterdayStart.getDate() - 1)
+
+    if (dateObj >= todayStart) {
+      const diffMs = Math.max(0, now.getTime() - dateObj.getTime())
+      const diffMins = Math.floor(diffMs / 60000)
+      if (diffMins < 1) return "Just now"
+      if (diffMins < 60) return `${diffMins}m ago`
+      const diffHours = Math.floor(diffMins / 60)
+      return `${diffHours}hr ago`
+    }
+    if (dateObj >= yesterdayStart) {
+      return "Yesterday"
+    }
+    return dateObj.toLocaleDateString()
+  }
+
+  const handleClick = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    setShowFull(true)
+    if (timerRef.current) clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => {
+      setShowFull(false)
+    }, 2000)
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleClick}
+      title="Click to view exact date & time"
+      className="text-xs sm:text-sm text-muted-foreground hover:text-foreground transition-colors truncate cursor-pointer text-left"
+    >
+      {showFull && isValid ? dateObj.toLocaleString() : formatRelative()}
+    </button>
+  )
+}
+
 export default function DashboardPage() {
   const router = useRouter()
   const { doctor } = useAuth()
+  const apolloClient = useApolloClient()
   const { visits, loading, error, refetch: refetchVisits } = useVisits()
   const { insurances: clinicInsurances, loading: insurancesLoading } = useInsurances({ supportedByClinic: true })
   const [visitsTakingLonger, setVisitsTakingLonger] = useState(false)
+  const [, setClockTick] = useState(0)
+  useEffect(() => {
+    const id = window.setInterval(() => setClockTick((t) => t + 1), 60_000)
+    return () => window.clearInterval(id)
+  }, [])
   const [isMounted, setIsMounted] = useState(false)
   const [viewMode, setViewMode] = useState<"list" | "grid">("grid")
   const [showMetrics] = useState(false)
@@ -194,7 +271,12 @@ export default function DashboardPage() {
   const [previewVisit, setPreviewVisit] = useState<Visit | null>(null)
   const [previewStartedAt, setPreviewStartedAt] = useState<number | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
-  const [statusFilter, setStatusFilter] = useState<string>("all")
+  const [statusFilter, setStatusFilter] = useState<string>(() => {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem("dashboard_activeTab") || "all"
+    }
+    return "all"
+  })
   const [answersFilter, setAnswersFilter] = useState<AnswersFilterType>("all")
   const [genderFilter, setGenderFilter] = useState<GenderFilterType>("all")
   const [selectedInsuranceIds, setSelectedInsuranceIds] = useState<string[]>([])
@@ -228,6 +310,8 @@ export default function DashboardPage() {
     setSearchAllHistorical(false)
   }
   const [mobileSearchActive, setMobileSearchActive] = useState(false)
+  const [compactSearchExpanded, setCompactSearchExpanded] = useState(false)
+  const [compactToolsExpanded, setCompactToolsExpanded] = useState(false)
   const [showMobileActionSheet, setShowMobileActionSheet] = useState(false)
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -236,6 +320,15 @@ export default function DashboardPage() {
         setViewMode(storedViewMode)
       }
       setIsMounted(true)
+
+      const handleViewModeChanged = (e: Event) => {
+        const detail = (e as CustomEvent<"list" | "grid">).detail
+        if (detail === "list" || detail === "grid") {
+          setViewMode(detail)
+        }
+      }
+      window.addEventListener("dashboard:viewModeChanged", handleViewModeChanged)
+      return () => window.removeEventListener("dashboard:viewModeChanged", handleViewModeChanged)
     }
   }, [])
   useEffect(() => {
@@ -297,20 +390,32 @@ export default function DashboardPage() {
   const hasClinicianOrDoctorRole = roles.some((role) =>
     ["CLINICIAN", "DOCTOR"].includes(role),
   )
+  const hasLabRole =
+    hasRole(roles, "LAB_TECHNICIAN") || hasRole(roles, "LAB_MANAGER")
+  const [medlabRequestsByVisit, setMedlabRequestsByVisit] = useState<
+    Record<string, MedlabRequestSummaryItem[]>
+  >({})
+  const [clinicalFlagsByVisit, setClinicalFlagsByVisit] = useState<
+    Record<string, ClinicalFlagItem[]>
+  >({})
+  const checkedFlagsVisitsRef = useRef<Set<string>>(new Set())
+  const checkedMedlabVisitsRef = useRef<Set<string>>(new Set())
+  const examMapRef = useRef<Map<string, LabExamination> | null>(null)
   const isReceptionistOnly =
     hasReceptionistRole &&
     !hasClinicianOrDoctorRole &&
+    !hasLabRole &&
     !hasFinanceRole &&
     !hasNurseRole
   const canEditConsultationAnswers =
-    hasClinicianOrDoctorRole && !hasManagerRole && !hasAdminRole
+    hasClinicianOrDoctorRole && !hasLabRole && !hasManagerRole && !hasAdminRole
   const canViewPatientHistory = hasRole(roles, "CLINICIAN")
   // Billables visibility: detailed product names, counts, and items to bill are only visible to FINANCE, ADMIN, and MANAGER
   const canSeeBillables = hasFinanceRole || hasManagerRole || hasAdminRole
-  // Products visibility: Receptionists cannot see products. Visible to CLINICIAN, DOCTOR, NURSE, FINANCE, ADMIN, MANAGER
+  // Products visibility: Receptionists cannot see products. Visible to CLINICIAN, DOCTOR, LAB, NURSE, FINANCE, ADMIN, MANAGER
   const canSeeProducts =
     !isReceptionistOnly &&
-    (!hasReceptionistRole || hasFinanceRole || hasManagerRole || hasAdminRole || hasClinicianOrDoctorRole || hasNurseRole)
+    (!hasReceptionistRole || hasFinanceRole || hasManagerRole || hasAdminRole || hasClinicianOrDoctorRole || hasLabRole || hasNurseRole)
   // All departments can see that a patient is in billing
   const canSeeBillingInfo = true
   const canSeeConsultButton = !isReceptionistOnly
@@ -394,7 +499,7 @@ export default function DashboardPage() {
 
   const getVisitClinicianDepartment = (visit: Visit) => {
     return (
-      (visit.departments || []).find((dept) => {
+      flattenVisitDepartments(visit.departments || []).find((dept) => {
         return isClinicianProcessorForDept(dept)
       }) || null
     )
@@ -430,7 +535,7 @@ export default function DashboardPage() {
 
   const isClinicianNew = (visit: Visit) => {
     if (visit.status === "COMPLETED" || visit.status === "CANCELLED") return false
-    return visit.departments?.some((dept) => {
+    return flattenVisitDepartments(visit.departments || []).some((dept) => {
       const deptId = String(dept?.department?.id || dept?.id || "")
       if (!deptId || !userDepartmentIds.includes(deptId)) return false
       if (dept.status === "FINALISED" || dept.status === "CANCELLED" || dept.status === "COMPLETED") return false
@@ -443,7 +548,7 @@ export default function DashboardPage() {
 
   const isClinicianInProgress = (visit: Visit) => {
     if (visit.status === "COMPLETED" || visit.status === "CANCELLED") return false
-    return visit.departments?.some((dept) => {
+    return flattenVisitDepartments(visit.departments || []).some((dept) => {
       const deptId = String(dept?.department?.id || dept?.id || "")
       if (!deptId || !userDepartmentIds.includes(deptId)) return false
       if (dept.status === "FINALISED" || dept.status === "CANCELLED" || dept.status === "COMPLETED") return false
@@ -518,14 +623,65 @@ export default function DashboardPage() {
       hasNurseRole,
       hasFinanceRole,
       hasClinicianOrDoctorRole,
+      hasLabRole,
     })
-  }, [hasClinicianOrDoctorRole, hasFinanceRole, hasNurseRole, hasReceptionistRole])
+  }, [hasClinicianOrDoctorRole, hasFinanceRole, hasLabRole, hasNurseRole, hasReceptionistRole])
 
   useEffect(() => {
+    if (!doctor?.id) return
     if (availableTabs.length > 0 && !availableTabs.some((t) => t.id === statusFilter)) {
       setStatusFilter(availableTabs[0].id)
     }
-  }, [availableTabs, statusFilter])
+  }, [doctor?.id, availableTabs, statusFilter])
+
+  useEffect(() => {
+    if (!doctor?.id || typeof window === "undefined") return
+    if (availableTabs.some((t) => t.id === statusFilter)) {
+      localStorage.setItem("dashboard_activeTab", statusFilter)
+    }
+  }, [doctor?.id, availableTabs, statusFilter])
+
+  const toolbarContainerRef = useRef<HTMLDivElement>(null)
+  const toolbarPillRef = useRef<HTMLDivElement>(null)
+  const restingPillWidthRef = useRef<number | null>(null)
+  const [visibleTabLabelCount, setVisibleTabLabelCount] = useState<number>(4)
+  const [hoveredTabId, setHoveredTabId] = useState<string | null>(null)
+  const isToolbarSearchExpanded = compactSearchExpanded || searchQuery.trim().length > 0
+
+  useEffect(() => {
+    const el = toolbarContainerRef.current
+    if (!el) return
+
+    const recompute = () => {
+      restingPillWidthRef.current = null
+      const containerWidth = el.clientWidth
+      // Account for px-12 / px-14 clearance on left and right floating header buttons
+      const horizontalClearance = containerWidth < 640 ? 96 : 112
+      const availableBarWidth = Math.max(0, containerWidth - horizontalClearance)
+      const reservedToolsWidth = isToolbarSearchExpanded ? 240 : containerWidth < 768 ? 56 : 100
+      const tabCount = Math.max(1, availableTabs.length)
+      const remainingForTabs = availableBarWidth - reservedToolsWidth - 20
+      const extraForLabels = remainingForTabs - tabCount * 66
+      const maxLabels = Math.max(0, Math.floor(extraForLabels / 84))
+
+      if (maxLabels >= tabCount) {
+        setVisibleTabLabelCount(tabCount)
+      } else {
+        setVisibleTabLabelCount(Math.min(3, maxLabels))
+      }
+    }
+
+    recompute()
+    const observer = new ResizeObserver(recompute)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [availableTabs.length, isToolbarSearchExpanded])
+
+  useEffect(() => {
+    if (!hoveredTabId && !isToolbarSearchExpanded && toolbarPillRef.current) {
+      restingPillWidthRef.current = toolbarPillRef.current.offsetWidth
+    }
+  }, [hoveredTabId, isToolbarSearchExpanded, visibleTabLabelCount, availableTabs.length])
 
   // Historical Discharged / Completed Visits Infinite Continuous Loading
   const [getOlderCompletedVisits, { loading: loadingOlderCompleted }] = useLazyQuery(VISITS_QUERY, {
@@ -825,10 +981,20 @@ export default function DashboardPage() {
   const [visitToCancel, setVisitToCancel] = useState<Visit | null>(null)
   const [cancelingVisit, setCancelingVisit] = useState(false)
 
-  const canUserCancelDepartment = (dept: any) => {
+  const canUserCancelDepartment = (dept: any, visit?: Visit) => {
     if (!dept || !dept.id) return false
     const status = String(dept.status || "").toUpperCase()
     if (status === "COMPLETED" || status === "FINALISED" || status === "CANCELLED") return false
+
+    const hasActiveChild = (dept.childVisitDepartments || []).some(
+      (c: any) => String(c?.status || "").toUpperCase() !== "CANCELLED",
+    )
+    if (hasActiveChild) return false
+
+    const isRootDept = !dept.parentVisitDepartmentId
+    if (isRootDept && visit?.id && (medlabRequestsByVisit[visit.id] || []).length > 0) {
+      return false
+    }
 
     const canRoleCancel = hasReceptionistRole || hasFinanceRole || hasManagerRole || hasAdminRole
     if (!canRoleCancel) return false
@@ -1279,8 +1445,12 @@ export default function DashboardPage() {
                     className="p-2 rounded-lg bg-card/80 border border-border/60 shadow-2xs space-y-1 text-[12px]"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-foreground">
-                        {providerName} {acronym ? `(${acronym})` : ""}
+                      <span
+                        className="inline-flex items-center gap-1.5 font-bold text-foreground"
+                        title={providerName}
+                      >
+                        <Shield className="w-3.5 h-3.5 text-primary shrink-0" />
+                        <span>{acronym || providerName}</span>
                       </span>
                       <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
                         {ins.principalMember ? "Principal" : "Beneficiary"}
@@ -1383,7 +1553,7 @@ export default function DashboardPage() {
     options?: { mustBeClosed?: boolean },
   ) => {
     const mustBeClosed = Boolean(options?.mustBeClosed)
-    const matchingDepartments = (visit.departments || []).filter((dept) =>
+    const matchingDepartments = flattenVisitDepartments(visit.departments || []).filter((dept) =>
       userDepartmentIds.includes(String(dept.department?.id || dept.id || "")),
     )
     if (matchingDepartments.length === 0) return null
@@ -1535,7 +1705,83 @@ export default function DashboardPage() {
       }
     }
 
-    // 1. First look for active / in-progress / editing / billing / on-hold department
+    const childDeptIds = new Set<string>()
+    for (const rootDept of visit.departments || []) {
+      for (const child of rootDept.childVisitDepartments || []) {
+        if (child?.id) childDeptIds.add(child.id)
+      }
+    }
+
+    const isOpenStatus = (s: string) =>
+      s === "ACTIVE" ||
+      s === "IN_PROGRESS" ||
+      s === "DEPARTMENT_EDITING" ||
+      s === "BILLING" ||
+      s === "ON_HOLD" ||
+      s === "PENDING"
+
+    const buildInfo = (dept: Visit["departments"][number]) => {
+      const s = String(dept.status || "ACTIVE").toUpperCase()
+      return {
+        activeDept: dept,
+        displayName: dept.department?.name || (s === "PENDING" ? "Pending Department" : "Active Department"),
+        status: dept.status || "ACTIVE",
+        isTriage: false,
+        duration:
+          s === "PENDING"
+            ? null
+            : formatDepartmentDuration(dept.createdAt, null, visit.visitDate),
+        allDepts,
+      }
+    }
+
+    // 1. Prioritize an open child department (e.g. patient is in Lab/Imaging even for users in the parent department)
+    const openChildDept = allDepts.find((dept) => {
+      const s = String(dept.status || "").toUpperCase()
+      return isOpenStatus(s) && dept.id && childDeptIds.has(dept.id)
+    })
+    if (openChildDept) {
+      return buildInfo(openChildDept)
+    }
+
+    // 1b. If MedLab has unreleased requests (even without a child Lab VisitDepartment), show Laboratory
+    const medlabItems = medlabRequestsByVisit[visit.id] || []
+    if (medlabItems.length > 0 && !isLabCompletedUtil(visit, medlabItems)) {
+      const existingLabDept = allDepts.find(
+        (d) => isLabVisitDepartment(d) && String(d.status || "").toUpperCase() !== "CANCELLED",
+      )
+      const earliestLabOrderedAt = medlabItems
+        .map((it) => it.orderedAt)
+        .filter((v): v is string => Boolean(v))
+        .sort()[0]
+      return {
+        activeDept: existingLabDept || null,
+        displayName: existingLabDept?.department?.name || "Laboratory",
+        status: isLabOnHoldUtil(visit, medlabItems)
+          ? "ON_HOLD"
+          : isLabInCareUtil(visit, medlabItems)
+            ? "IN_PROGRESS"
+            : "PENDING",
+        isTriage: false,
+        duration:
+          existingLabDept?.createdAt || earliestLabOrderedAt
+            ? formatDepartmentDuration(existingLabDept?.createdAt || earliestLabOrderedAt, null)
+            : null,
+        allDepts,
+      }
+    }
+
+    // 2. Next prioritize an open department belonging to the logged-in user
+    const userOpenDept = allDepts.find((dept) => {
+      const s = String(dept.status || "").toUpperCase()
+      const deptId = String(dept.department?.id || dept.id || "")
+      return isOpenStatus(s) && deptId && userDepartmentIds.includes(deptId)
+    })
+    if (userOpenDept) {
+      return buildInfo(userOpenDept)
+    }
+
+    // 3. Otherwise look for active / in-progress / editing / billing / on-hold department
     const activeDept = allDepts.find((dept) => {
       const s = String(dept.status || "").toUpperCase()
       return (
@@ -1547,34 +1793,16 @@ export default function DashboardPage() {
       )
     })
     if (activeDept) {
-      return {
-        activeDept,
-        displayName: activeDept.department?.name || "Active Department",
-        status: activeDept.status || "ACTIVE",
-        isTriage: false,
-        duration: formatDepartmentDuration(
-          activeDept.createdAt,
-          null,
-          visit.visitDate,
-        ),
-        allDepts,
-      }
+      return buildInfo(activeDept)
     }
 
-    // 2. Look for first pending department
+    // 4. Look for first pending department
     const pendingDept = allDepts.find((dept) => {
       const s = String(dept.status || "").toUpperCase()
       return s === "PENDING"
     })
     if (pendingDept) {
-      return {
-        activeDept: pendingDept,
-        displayName: pendingDept.department?.name || "Pending Department",
-        status: "PENDING",
-        isTriage: false,
-        duration: null,
-        allDepts,
-      }
+      return buildInfo(pendingDept)
     }
 
     // 3. If all completed / finalised / cancelled
@@ -1616,6 +1844,193 @@ export default function DashboardPage() {
     }
     return baseList
   }, [visits, locallyCreatedVisits, extraCompletedVisits, backendHistoricalVisits])
+
+  // Fetch MedLab queue for Lab, Clinicians, Nurses, Managers, Admins, and Receptionists
+  // so parent-department users also see active Lab child status & hierarchy on the dashboard.
+  const canLoadMedlabQueue =
+    hasLabRole ||
+    hasClinicianOrDoctorRole ||
+    hasNurseRole ||
+    hasManagerRole ||
+    hasAdminRole ||
+    hasReceptionistRole
+
+  useEffect(() => {
+    if (!canLoadMedlabQueue) return
+    let cancelled = false
+
+    const loadQueue = async () => {
+      if (!examMapRef.current) {
+        try {
+          const examRes = await listExaminations()
+          const map = new Map<string, LabExamination>()
+          for (const ex of examRes.data || []) {
+            map.set(ex.id, ex)
+          }
+          examMapRef.current = map
+        } catch {
+          examMapRef.current = new Map()
+        }
+      }
+
+      try {
+        const queueRes = await listLabQueue()
+        if (cancelled) return
+        const byVisit: Record<string, Array<{ name: string; billingRequired: boolean; billed: boolean; status?: string }>> = {}
+        for (const o of queueRes.data || []) {
+          if (!o.visitId || String(o.status || "").toUpperCase() === "CANCELLED") continue
+          const items = (o.items || [])
+            .filter((it) => String(it.status || "").toUpperCase() !== "CANCELLED")
+            .map((it) => {
+              const exam = examMapRef.current?.get(it.examinationId)
+              const billingRequired = Boolean(exam?.externalProductId || exam?.linkedProductIds?.length || it.externalOrderItemRef)
+              return {
+                name: exam?.name || exam?.code || "Lab Examination",
+                billingRequired,
+                billed: it.billingStatus === "BILLED",
+                status: String(it.status || "").toUpperCase(),
+                orderedAt: it.orderedAt || o.orderedAt || null,
+              }
+            })
+          if (!byVisit[o.visitId]) byVisit[o.visitId] = []
+          byVisit[o.visitId].push(...items)
+          checkedMedlabVisitsRef.current.add(o.visitId)
+        }
+        if (Object.keys(byVisit).length > 0) {
+          setMedlabRequestsByVisit((prev) => ({ ...prev, ...byVisit }))
+        }
+      } catch {
+        // ignore queue lookup errors
+      }
+    }
+
+    void loadQueue()
+
+    const handleSseRefresh = (e: Event) => {
+      const detail = (e as CustomEvent<{ type?: string }>).detail
+      if (
+        detail?.type === "LAB_RESULTS_RELEASED" ||
+        detail?.type === "VISIT_DEPARTMENT_STATE_CHANGED" ||
+        detail?.type === "VISIT_ROUTED" ||
+        detail?.type === "BILLING_COMPLETED"
+      ) {
+        void loadQueue()
+      }
+    }
+    window.addEventListener("clinic-sse-event", handleSseRefresh)
+    return () => {
+      cancelled = true
+      window.removeEventListener("clinic-sse-event", handleSseRefresh)
+    }
+  }, [canLoadMedlabQueue])
+
+  // Fallback per-visit MedLab lookup only for newly seen visits with a Lab VisitDepartment
+  useEffect(() => {
+    if (!hasLabRole) return
+    const visitsToCheck = combinedVisitsList.filter((visit) => {
+      if (!visit?.id || checkedMedlabVisitsRef.current.has(visit.id)) return false
+      const allDepts = flattenVisitDepartments(visit.departments || [])
+      return allDepts.some(
+        (d) =>
+          isLabVisitDepartment(d) &&
+          String(d.status || "").toUpperCase() !== "CANCELLED",
+      )
+    })
+    if (visitsToCheck.length === 0) return
+
+    let cancelled = false
+    for (const visit of visitsToCheck) {
+      checkedMedlabVisitsRef.current.add(visit.id)
+    }
+    const run = async () => {
+      if (!examMapRef.current) {
+        try {
+          const examRes = await listExaminations()
+          const map = new Map<string, LabExamination>()
+          for (const ex of examRes.data || []) {
+            map.set(ex.id, ex)
+          }
+          examMapRef.current = map
+        } catch {
+          examMapRef.current = new Map()
+        }
+      }
+      for (const visit of visitsToCheck) {
+        listLabOrdersByVisit(visit.id)
+          .then((res) => {
+            if (cancelled) return
+            const orders = res.data || []
+            const reqItems = orders.flatMap((o) =>
+              (o.items || [])
+                .filter((it) => String(it.status || "").toUpperCase() !== "CANCELLED")
+                .map((it) => {
+                  const exam = examMapRef.current?.get(it.examinationId)
+                  const billingRequired = Boolean(exam?.externalProductId || exam?.linkedProductIds?.length || it.externalOrderItemRef)
+                  return {
+                    name: exam?.name || exam?.code || "Lab Examination",
+                    billingRequired,
+                    billed: it.billingStatus === "BILLED",
+                    status: String(it.status || "").toUpperCase(),
+                    orderedAt: it.orderedAt || o.orderedAt || null,
+                  }
+                }),
+            )
+            setMedlabRequestsByVisit((prev) => ({
+              ...prev,
+              [visit.id]: reqItems,
+            }))
+          })
+          .catch(() => {
+            // ignore per-visit lookup errors
+          })
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+    }
+  }, [hasLabRole, combinedVisitsList])
+
+  // Fetch active unresolved clinical flags for Lab, Clinicians, and Nurses (icon shown only if active flags exist)
+  const canViewClinicalFlags = hasLabRole || hasClinicianOrDoctorRole || hasNurseRole
+  useEffect(() => {
+    if (!canViewClinicalFlags) return
+    const toFetch = combinedVisitsList.filter(
+      (v) => v?.id && v?.patient?.id && !checkedFlagsVisitsRef.current.has(v.id),
+    )
+    if (toFetch.length === 0) return
+
+    let cancelled = false
+    for (const v of toFetch) {
+      checkedFlagsVisitsRef.current.add(v.id)
+      void apolloClient
+        .query<{ clinicalFlags?: { status: string; data?: ClinicalFlagItem[] } }>({
+          query: GET_CLINICAL_FLAGS_QUERY,
+          variables: {
+            patientId: String(v.patient.id),
+            visitId: String(v.id),
+            includeResolved: false,
+          },
+          fetchPolicy: "network-only",
+        })
+        .then((res) => {
+          if (cancelled) return
+          const active = (res.data?.clinicalFlags?.data || []).filter(
+            (f) => String(f.status || "").toUpperCase() === "ACTIVE",
+          )
+          setClinicalFlagsByVisit((prev) => ({
+            ...prev,
+            [v.id]: active,
+          }))
+        })
+        .catch(() => {
+          // ignore per-visit flag fetch error
+        })
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [canViewClinicalFlags, combinedVisitsList, apolloClient])
 
   const availableInsurances = useMemo(() => {
     const map = new Map<string, { id: string; name: string; insuranceName: string; acronym?: string | null }>()
@@ -1759,25 +2174,66 @@ export default function DashboardPage() {
       })
     }
 
+    // 5. Lab-only users: show visits that have either an active MedLab order
+    // OR at least one non-cancelled Laboratory department with billing products
+    if (
+      hasLabRole &&
+      !hasManagerRole &&
+      !hasAdminRole &&
+      !hasFinanceRole &&
+      !hasReceptionistRole
+    ) {
+      result = result.filter((visit) => {
+        if ((medlabRequestsByVisit[visit.id] || []).length > 0) return true
+        const allDepts = flattenVisitDepartments(visit.departments || [])
+        return allDepts.some(
+          (d) =>
+            isLabVisitDepartment(d) &&
+            String(d.status || "").toUpperCase() !== "CANCELLED" &&
+            (d.products || []).length > 0,
+        )
+      })
+    }
+
     return result
   }
+
+  const isLabCompleted = (visit: Visit) =>
+    isLabCompletedUtil(visit, medlabRequestsByVisit[visit.id] || [])
+
+  const isLabOnHold = (visit: Visit) =>
+    isLabOnHoldUtil(visit, medlabRequestsByVisit[visit.id] || [])
+
+  const isLabInCare = (visit: Visit) =>
+    isLabInCareUtil(visit, medlabRequestsByVisit[visit.id] || [])
+
+  const isLabNeedsMe = (visit: Visit) =>
+    isLabNeedsMeUtil(visit, medlabRequestsByVisit[visit.id] || [])
 
   const filterCounts = useMemo(() => {
     const searchedList = applyGeneralFilters(combinedVisitsList)
 
     const clinicianNeedsMeCount = searchedList.filter((v) =>
-      isClinicianNeedsMe(v, doctor?.id, userDepartmentIds)
+      hasLabRole ? isLabNeedsMe(v) : isClinicianNeedsMe(v, doctor?.id, userDepartmentIds)
     ).length
     const clinicianInCareCount = searchedList.filter((v) =>
-      isClinicianInCare(v, doctor?.id, userDepartmentIds)
+      hasLabRole ? isLabInCare(v) : isClinicianInCare(v, doctor?.id, userDepartmentIds)
     ).length
-    const clinicianOnHoldCount = searchedList.filter(isClinicianOnHold).length
+    const clinicianOnHoldCount = searchedList.filter((v) =>
+      hasLabRole ? isLabOnHold(v) : isClinicianOnHold(v)
+    ).length
     const financeNewCount = searchedList.filter(isFinanceNew).length
     const financeOutstandingCount = searchedList.filter(isFinanceOutstanding).length
     const nurseNewCount = searchedList.filter(isNurseNew).length
     const nurseInProgressCount = searchedList.filter(isNurseInProgress).length
-    const dischargedCount = searchedList.filter(isVisitDischarged).length
-    const allActiveCount = searchedList.filter((v) => !isVisitDischarged(v) && v.status !== "CANCELLED").length
+    const dischargedCount = searchedList.filter((v) =>
+      hasLabRole ? isLabCompleted(v) : isVisitDischarged(v)
+    ).length
+    const allActiveCount = searchedList.filter((v) =>
+      hasLabRole
+        ? (isLabNeedsMe(v) || isLabInCare(v) || isLabOnHold(v))
+        : (!isVisitDischarged(v) && v.status !== "CANCELLED")
+    ).length
 
     const counts: Record<string, number> = {
       all: allActiveCount,
@@ -1807,6 +2263,7 @@ export default function DashboardPage() {
     canQueryAnswerState,
     userDepartmentIds,
     doctor?.id,
+    medlabRequestsByVisit,
   ])
 
   const allVisits = useMemo(() => {
@@ -1814,7 +2271,9 @@ export default function DashboardPage() {
 
     switch (statusFilter) {
       case "NEEDS_ME": {
-        const needsMeList = filtered.filter((v) => isClinicianNeedsMe(v, doctor?.id, userDepartmentIds))
+        const needsMeList = filtered.filter((v) =>
+          hasLabRole ? isLabNeedsMe(v) : isClinicianNeedsMe(v, doctor?.id, userDepartmentIds)
+        )
         return needsMeList.sort((a, b) => {
           const aRet = isVisitReturnedFromBilling(a) ? 1 : 0
           const bRet = isVisitReturnedFromBilling(b) ? 1 : 0
@@ -1826,9 +2285,11 @@ export default function DashboardPage() {
       }
       case "IN_CARE":
       case "IN_SERVICE":
-        return filtered.filter((v) => isClinicianInCare(v, doctor?.id, userDepartmentIds))
+        return filtered.filter((v) =>
+          hasLabRole ? isLabInCare(v) : isClinicianInCare(v, doctor?.id, userDepartmentIds)
+        )
       case "ON_HOLD":
-        return filtered.filter(isClinicianOnHold)
+        return filtered.filter((v) => (hasLabRole ? isLabOnHold(v) : isClinicianOnHold(v)))
       case "TRIAGE":
         return filtered.filter(isNurseNew)
       case "TO_BILL":
@@ -1839,10 +2300,14 @@ export default function DashboardPage() {
       case "IN_PROGRESS":
         return filtered.filter(isNurseInProgress)
       case "COMPLETED":
-        return filtered.filter(isVisitDischarged)
+        return filtered.filter((v) => (hasLabRole ? isLabCompleted(v) : isVisitDischarged(v)))
       case "all":
       default:
-        return filtered.filter((v) => !isVisitDischarged(v) && v.status !== "CANCELLED")
+        return filtered.filter((v) =>
+          hasLabRole
+            ? (isLabNeedsMe(v) || isLabInCare(v) || isLabOnHold(v))
+            : (!isVisitDischarged(v) && v.status !== "CANCELLED")
+        )
     }
   }, [
     combinedVisitsList,
@@ -1859,10 +2324,12 @@ export default function DashboardPage() {
     canQueryAnswerState,
     userDepartmentIds,
     doctor?.id,
+    medlabRequestsByVisit,
   ])
   const handleConsultVisit = async (visit: Visit) => {
-    // Check if the matching department has profiles
-    const matchingDept = visit.departments?.find((d) => {
+    // Check if the matching department has profiles (include child request departments like Lab/Imaging)
+    const flattened = flattenVisitDepartments(visit.departments || [])
+    const matchingDept = flattened.find((d) => {
       const deptId = String(d?.department?.id || d?.id || "")
       const isDepartmentOpen = d?.status !== "FINALISED" && d?.status !== "CANCELLED"
       const processors = d?.processors || []
@@ -1870,7 +2337,7 @@ export default function DashboardPage() {
       const isAssignedProcessor = processors.some((processor) => processor.id === doctor?.id)
       const isUnassigned = processors.length === 0
       return deptId && isDepartmentOpen && (isOwnDepartment || isAssignedProcessor || isUnassigned)
-    }) || visit.departments?.find((d) => {
+    }) || flattened.find((d) => {
       const deptId = String(d?.department?.id || d?.id || "")
       const processors = d?.processors || []
       return deptId && (userDepartmentIds.includes(deptId) ||
@@ -1913,7 +2380,8 @@ export default function DashboardPage() {
           return
         }
       }
-      router.push(`/consultation?visitId=${visit.id}${matchingDept?.id ? `&visitDepartmentId=${matchingDept.id}` : ""}`)
+      const targetRoute = isLabVisitDepartment(matchingDept) ? "/lab" : "/consultation"
+      router.push(`${targetRoute}?visitId=${visit.id}${matchingDept?.id ? `&visitDepartmentId=${matchingDept.id}` : ""}`)
     }
   }
   const handleProfileSelected = async (profile: DepartmentProfile) => {
@@ -1926,13 +2394,15 @@ export default function DashboardPage() {
       "Consultation is taking longer than usual…",
     )
     let matchingDeptId: string | undefined
+    let isLabDept = false
     try {
-      const matchingDept = visit.departments?.find((d) => {
+      const matchingDept = flattenVisitDepartments(visit.departments || []).find((d) => {
         const deptId = String(d?.department?.id || d?.id || "")
         const isDepartmentOpen = d?.status !== "FINALISED" && d?.status !== "CANCELLED"
         return deptId && userDepartmentIds.includes(deptId) && isDepartmentOpen
       })
       matchingDeptId = matchingDept?.id
+      isLabDept = isLabVisitDepartment(matchingDept)
       if (matchingDept) {
         // Single unified consultVisit mutation: applies profile, sets ACTIVE on 1st time, adds processor
         const res = await consultVisit(matchingDept.id, profile.id)
@@ -1955,7 +2425,8 @@ export default function DashboardPage() {
     setProfileDialogOpen(false)
     setProfileDialogVisit(null)
     setProfileDialogProfiles([])
-    router.push(`/consultation?visitId=${visit.id}${matchingDeptId ? `&visitDepartmentId=${matchingDeptId}` : ""}`)
+    const targetRoute = isLabDept ? "/lab" : "/consultation"
+    router.push(`${targetRoute}?visitId=${visit.id}${matchingDeptId ? `&visitDepartmentId=${matchingDeptId}` : ""}`)
   }
   const handleTriageVisit = (visit: Visit) => {
     router.push(`/triage?visitId=${visit.id}`)
@@ -2029,11 +2500,12 @@ export default function DashboardPage() {
     }
   }
   const handleEditConsultation = (visit: Visit) => {
-    const matchingDept = (visit.departments || []).find((d) => {
+    const matchingDept = flattenVisitDepartments(visit.departments || []).find((d) => {
       const deptId = String(d?.department?.id || d?.id || "")
       return deptId && userDepartmentIds.includes(deptId)
     }) || visit.departments?.[0]
-    router.push(`/consultation?visitId=${visit.id}${matchingDept?.id ? `&visitDepartmentId=${matchingDept.id}` : ""}`)
+    const targetRoute = isLabVisitDepartment(matchingDept) ? "/lab" : "/consultation"
+    router.push(`${targetRoute}?visitId=${visit.id}${matchingDept?.id ? `&visitDepartmentId=${matchingDept.id}` : ""}`)
   }
   const handleOpenSettings = (visit: Visit) => {
     setSettingsVisit(visit)
@@ -2123,205 +2595,185 @@ export default function DashboardPage() {
     <div className="h-screen bg-background overflow-hidden flex flex-col">
       <FloatingHeader doctor={doctor} />
 
-      <div className="flex-1 flex flex-col min-h-0 py-3.5 sm:py-4 px-3 sm:px-4 md:px-6 overflow-hidden">
-        <div className="w-[94%] 2xl:w-[92%] max-w-[96rem] mx-auto flex-1 flex flex-col min-h-0">
-          {(canSeeRegisterAndCreate || showMetrics) ? (
-            <div className="shrink-0 mb-3 space-y-3">
-              <DashboardHeader
-                canSeeRegisterAndCreate={canSeeRegisterAndCreate}
-                onRegisterNewPatient={() => setShowPatientRegistrationModal(true)}
-                onCreateVisit={openVisitCreationModal}
-              />
+      <div className="flex-1 flex flex-col min-h-0 pt-3 sm:pt-3.5 pb-2 sm:pb-4 px-1.5 sm:px-3 lg:px-5 overflow-hidden">
+        {/* Top-Center Floating Queue & Search Panel — vertically aligned with left/right floating header buttons */}
+        <div ref={toolbarContainerRef} className="shrink-0 mb-3 px-12 sm:px-14 flex items-center justify-center min-h-10">
+          <div
+            ref={toolbarPillRef}
+            style={
+              (hoveredTabId || isToolbarSearchExpanded) && restingPillWidthRef.current
+                ? { width: restingPillWidthRef.current }
+                : undefined
+            }
+            className="h-10 inline-flex items-center justify-between gap-1 sm:gap-1.5 bg-card/90 dark:bg-slate-900/90 backdrop-blur-xl border border-border/60 rounded-full p-1 shadow-md max-w-full min-w-0 overflow-hidden"
+          >
+                {/* Queue Tabs: hidden on narrow/mobile when search opens; otherwise swap hovered tab into an existing label slot without changing pill width */}
+                <div
+                  className={`items-center gap-1 overflow-x-auto no-scrollbar min-w-0 flex-1 ${
+                    isToolbarSearchExpanded && visibleTabLabelCount === 0 ? "hidden" : "flex"
+                  }`}
+                >
+                  {(() => {
+                    const hoveredIndex = hoveredTabId
+                      ? availableTabs.findIndex((t) => t.id === hoveredTabId)
+                      : -1
+                    const hoveringCollapsedTab =
+                      visibleTabLabelCount > 0 && hoveredIndex >= visibleTabLabelCount
 
-              <DashboardStats
-                showMetrics={showMetrics}
-                loading={dashboardStatsLoading}
-                totalOpen={dashboardStats?.totalOpen ?? 0}
-                totalCompleted={dashboardStats?.totalCompleted ?? 0}
-                totalWaitingForBilling={
-                  dashboardStats?.totalWaitingForBilling ?? 0
-                }
-              />
-            </div>
-          ) : null}
+                    return availableTabs.map((tab, tabIndex) => {
+                      const isHovered = hoveredTabId === tab.id
+                      const showLabel =
+                        visibleTabLabelCount === 0
+                          ? false
+                          : hoveringCollapsedTab
+                            ? tabIndex < visibleTabLabelCount - 1 || isHovered
+                            : tabIndex < visibleTabLabelCount
+                      const isActive = statusFilter === tab.id
+                      const count = filterCounts[tab.id] ?? 0
+                      const isCompletedTab = tab.id === "COMPLETED"
+                      const isToBillTab = tab.id === "TO_BILL" || tab.id === "BILLING"
+                      const isOutstandingTab = tab.id === "OUTSTANDING"
+                      const isTriageTab = tab.id === "TRIAGE"
+                      const isNeedsMeTab = tab.id === "NEEDS_ME"
+                      const isInCareTab = tab.id === "IN_CARE" || tab.id === "IN_SERVICE"
+                      const isOnHoldTab = tab.id === "ON_HOLD"
+                      const isInProgressTab = tab.id === "IN_PROGRESS"
 
-          <div className="flex-1 min-h-0 bg-card/60 backdrop-blur-xl border border-border/50 rounded-3xl shadow-lg flex flex-col overflow-hidden">
-            {/* Status filters & search controls (fixed at top of visit container) */}
-            <div className="p-4 md:px-6 md:py-3.5 border-b border-border/30 shrink-0 bg-card/40 backdrop-blur-md">
-              {/* Desktop filters - visible on md and up */}
-              <div className="hidden md:flex gap-2 flex-wrap justify-center items-center">
-                  {availableTabs.map((tab) => {
-                    const isActive = statusFilter === tab.id
-                    const count = filterCounts[tab.id] ?? 0
-                    const isCompletedTab = tab.id === "COMPLETED"
-                    const isToBillTab = tab.id === "TO_BILL" || tab.id === "BILLING"
-                    const isOutstandingTab = tab.id === "OUTSTANDING"
-                    const isTriageTab = tab.id === "TRIAGE"
-                    const isNeedsMeTab = tab.id === "NEEDS_ME"
-                    const isInCareTab = tab.id === "IN_CARE" || tab.id === "IN_SERVICE"
-                    const isOnHoldTab = tab.id === "ON_HOLD"
-                    const isInProgressTab = tab.id === "IN_PROGRESS"
+                      const TabIcon = isCompletedTab
+                        ? CheckCircle
+                        : isToBillTab || isOutstandingTab
+                        ? ReceiptText
+                        : isNeedsMeTab || isInCareTab
+                        ? Stethoscope
+                        : isOnHoldTab || isTriageTab
+                        ? Clock
+                        : Activity
 
-                    return (
-                      <button
-                        key={tab.id}
-                        onClick={() => setStatusFilter(tab.id)}
-                        className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all duration-200 cursor-pointer ${
-                          isActive
-                            ? isCompletedTab
-                              ? "bg-emerald-600 text-white shadow-md scale-105"
-                              : isToBillTab
-                              ? "bg-amber-600 text-white shadow-md scale-105"
-                              : isOutstandingTab
-                              ? "bg-orange-600 text-white shadow-md scale-105"
-                              : isTriageTab
-                              ? "bg-rose-600 text-white shadow-md scale-105"
-                              : isNeedsMeTab
-                              ? "bg-indigo-600 text-white shadow-md scale-105"
-                              : isInCareTab || isInProgressTab
-                              ? "bg-violet-600 text-white shadow-md scale-105"
-                              : isOnHoldTab
-                              ? "bg-slate-600 text-white shadow-md scale-105"
-                              : "bg-primary text-primary-foreground shadow-md scale-105"
-                            : "bg-muted/50 backdrop-blur-sm text-foreground hover:bg-muted/70 hover:scale-105"
-                        }`}
-                      >
-                        <span>{tab.label}</span>
-                        <span
-                          className={`text-xs px-2 py-0.5 rounded-full font-semibold ${
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setStatusFilter(tab.id)}
+                          onMouseEnter={() => {
+                            if (!hoveredTabId && !isToolbarSearchExpanded && toolbarPillRef.current) {
+                              restingPillWidthRef.current = toolbarPillRef.current.offsetWidth
+                            }
+                            setHoveredTabId(tab.id)
+                          }}
+                          onMouseLeave={() => setHoveredTabId((prev) => (prev === tab.id ? null : prev))}
+                          title={`${tab.label} (${count})`}
+                          aria-label={`${tab.label} (${count})`}
+                          className={`h-8 inline-flex items-center gap-1 md:gap-1.5 px-2.5 md:px-3 rounded-full text-xs font-medium transition-colors duration-150 cursor-pointer shrink-0 whitespace-nowrap ${
                             isActive
-                              ? "bg-white/25 text-white"
-                              : isCompletedTab
-                              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                              : isToBillTab
-                              ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                              : isOutstandingTab
-                              ? "bg-orange-500/15 text-orange-600 dark:text-orange-400"
-                              : isTriageTab
-                              ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
-                              : isNeedsMeTab
-                              ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400"
-                              : isInCareTab || isInProgressTab
-                              ? "bg-violet-500/15 text-violet-600 dark:text-violet-400"
-                              : isOnHoldTab
-                              ? "bg-slate-500/15 text-slate-600 dark:text-slate-400"
-                              : "bg-muted-foreground/15 text-muted-foreground"
+                              ? isCompletedTab
+                                ? "bg-emerald-600 text-white shadow-sm"
+                                : isToBillTab
+                                ? "bg-amber-600 text-white shadow-sm"
+                                : isOutstandingTab
+                                ? "bg-orange-600 text-white shadow-sm"
+                                : isTriageTab
+                                ? "bg-rose-600 text-white shadow-sm"
+                                : isNeedsMeTab
+                                ? "bg-indigo-600 text-white shadow-sm"
+                                : isInCareTab || isInProgressTab
+                                ? "bg-violet-600 text-white shadow-sm"
+                                : isOnHoldTab
+                                ? "bg-slate-600 text-white shadow-sm"
+                                : "bg-primary text-primary-foreground shadow-sm"
+                              : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
                           }`}
                         >
-                          {count}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-                {/* Mobile filter, layout switch, and search controls */}
-                <div className="md:hidden px-11 sm:px-14 md:px-0">
-                  {!mobileSearchActive ? (
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2">
-                        <div className="relative flex-1">
-                          <select
-                            value={statusFilter}
-                            onChange={(e) => setStatusFilter(e.target.value)}
-                            className="w-full px-3 py-2 rounded-full bg-primary text-primary-foreground border-none shadow-lg focus:outline-none focus:ring-2 focus:ring-primary/50 font-medium appearance-none cursor-pointer text-sm"
-                            style={{
-                              backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='white' d='M6 9L1 4h10z'/%3E%3C/svg%3E")`,
-                              backgroundRepeat: "no-repeat",
-                              backgroundPosition: "right 0.75rem center",
-                              paddingRight: "2rem",
-                            }}
+                          <TabIcon className="h-3.5 w-3.5 shrink-0" />
+                          {showLabel && <span className="truncate max-w-[110px]">{tab.label}</span>}
+                          <span
+                            className={`text-[10px] px-1.5 py-0.2 rounded-full font-semibold tabular-nums ${
+                              isActive
+                                ? "bg-white/25 text-white"
+                                : isCompletedTab
+                                ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                : isToBillTab
+                                ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                                : isOutstandingTab
+                                ? "bg-orange-500/15 text-orange-600 dark:text-orange-400"
+                                : isTriageTab
+                                ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                                : isNeedsMeTab
+                                ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400"
+                                : isInCareTab || isInProgressTab
+                                ? "bg-violet-500/15 text-violet-600 dark:text-violet-400"
+                                : isOnHoldTab
+                                ? "bg-slate-500/15 text-slate-600 dark:text-slate-400"
+                                : "bg-muted-foreground/15 text-muted-foreground"
+                            }`}
                           >
-                            {availableTabs.map((tab) => (
-                              <option key={tab.id} value={tab.id}>
-                                {tab.label} ({filterCounts[tab.id] ?? 0})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="outline"
-                          className="rounded-full h-10 w-10 flex-shrink-0"
-                          onClick={() =>
-                            setViewMode((prev) =>
-                              prev === "list" ? "grid" : "list",
-                            )
-                          }
-                          title={
-                            viewMode === "list"
-                              ? "Switch to grid view"
-                              : "Switch to list view"
-                          }
-                          aria-label={
-                            viewMode === "list"
-                              ? "Switch to grid view"
-                              : "Switch to list view"
-                          }
-                        >
-                          {viewMode === "list" ? (
-                            <LayoutGrid className="w-4 h-4" />
-                          ) : (
-                            <List className="w-4 h-4" />
-                          )}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="outline"
-                          className="rounded-full h-10 w-10 flex-shrink-0"
-                          onClick={() => setMobileSearchActive(true)}
-                          title="Search"
-                          aria-label="Search"
-                        >
-                          <Search className="w-4 h-4" />
-                        </Button>
-                        <DashboardFilterPopover
-                          canQueryAnswerState={canQueryAnswerState}
-                          answersFilter={answersFilter}
-                          setAnswersFilter={setAnswersFilter}
-                          genderFilter={genderFilter}
-                          setGenderFilter={setGenderFilter}
-                          selectedInsuranceIds={selectedInsuranceIds}
-                          setSelectedInsuranceIds={setSelectedInsuranceIds}
-                          isPrivateOnly={isPrivateOnly}
-                          setIsPrivateOnly={setIsPrivateOnly}
-                          availableInsurances={availableInsurances}
-                          insurancesLoading={insurancesLoading}
-                          ageRange={ageRange}
-                          setAgeRange={setAgeRange}
-                          customAgeMin={customAgeMin}
-                          setCustomAgeMin={setCustomAgeMin}
-                          customAgeMax={customAgeMax}
-                          setCustomAgeMax={setCustomAgeMax}
-                          dobFilter={dobFilter}
-                          setDobFilter={setDobFilter}
-                          searchAllHistorical={searchAllHistorical}
-                          setSearchAllHistorical={setSearchAllHistorical}
-                          showDatabaseSearch={statusFilter === "COMPLETED"}
-                          activeFilterCount={activeFilterCount}
-                          handleResetFilters={handleResetFilters}
-                          loadingHistoricalSearch={loadingHistoricalSearch}
-                          matchCount={filterCounts.all}
-                        />
-                      </div>
-                    </div>
-                  ) : null}
+                            {count}
+                          </span>
+                        </button>
+                      )
+                    })
+                  })()}
                 </div>
 
-                {/* Search bar - Desktop and expanded mobile */}
-                {!mobileSearchActive ? (
-                  <div className="hidden md:flex mt-3 gap-3 items-center">
-                    <div className="relative flex-1">
-                      <Search className="absolute left-4 top-2.5 w-4 h-4 text-muted-foreground" />
+                <div
+                  className={`h-4 w-px bg-border/60 shrink-0 ${
+                    isToolbarSearchExpanded && visibleTabLabelCount === 0 ? "hidden" : "block"
+                  }`}
+                />
+
+                {/* Expandable Search + Filter: uses existing pill width (never grows panel); fills pill on narrow screens */}
+                {isToolbarSearchExpanded ? (
+                  <div
+                    className={`flex items-center gap-1 min-w-0 ${
+                      visibleTabLabelCount === 0 ? "flex-1 w-full" : "shrink-0"
+                    }`}
+                  >
+                    <div
+                      className={`relative flex items-center min-w-0 ${
+                        visibleTabLabelCount === 0 ? "flex-1" : "w-32 sm:w-44"
+                      }`}
+                    >
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
                       <input
                         type="text"
-                        placeholder="Search by patient name..."
+                        autoFocus
+                        placeholder="Search..."
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        className="w-full pl-11 pr-4 py-2 bg-card/80 dark:bg-slate-900/70 backdrop-blur-sm border border-border/50 dark:border-slate-800 rounded-full text-foreground dark:text-slate-100 placeholder-muted-foreground dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary transition-all duration-200 shadow-sm text-sm"
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            setSearchQuery("")
+                            setCompactSearchExpanded(false)
+                          }
+                        }}
+                        onBlur={(e) => {
+                          const nextFocus = e.relatedTarget as HTMLElement | null
+                          const stayedInToolbarOrPopover = Boolean(
+                            nextFocus &&
+                              (toolbarContainerRef.current?.contains(nextFocus) ||
+                                nextFocus.closest("[data-radix-popper-content-wrapper]") ||
+                                nextFocus.closest('[role="dialog"]')),
+                          )
+                          if (!searchQuery.trim() && !stayedInToolbarOrPopover) {
+                            setCompactSearchExpanded(false)
+                          }
+                        }}
+                        className="w-full h-8 pl-8 pr-7 bg-background/80 dark:bg-slate-950/60 border border-border/50 rounded-full text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 text-xs"
                       />
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault()
+                          setSearchQuery("")
+                          setCompactSearchExpanded(false)
+                        }}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded-full hover:bg-muted/60 cursor-pointer"
+                        aria-label="Close search"
+                        title="Close search"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
                     </div>
+
                     <DashboardFilterPopover
                       canQueryAnswerState={canQueryAnswerState}
                       answersFilter={answersFilter}
@@ -2350,47 +2802,128 @@ export default function DashboardPage() {
                       loadingHistoricalSearch={loadingHistoricalSearch}
                       matchCount={filterCounts.all}
                     />
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="outline"
-                      className="rounded-full h-9 w-9 flex-shrink-0"
-                      onClick={() =>
-                        setViewMode((prev) =>
-                          prev === "list" ? "grid" : "list",
-                        )
-                      }
-                      title={
-                        viewMode === "list"
-                          ? "Switch to grid view"
-                          : "Switch to list view"
-                      }
-                      aria-label={
-                        viewMode === "list"
-                          ? "Switch to grid view"
-                          : "Switch to list view"
-                      }
-                    >
-                      {viewMode === "list" ? (
-                        <LayoutGrid className="w-4 h-4" />
-                      ) : (
-                        <List className="w-4 h-4" />
-                      )}
-                    </Button>
                   </div>
-                ) : null}
-              </div>
+                ) : (
+                  <>
+                    {/* On smaller/tablet panels, Search & Filter can be collapsed into a single toggle */}
+                    {!compactToolsExpanded && activeFilterCount === 0 && (
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="rounded-full h-8 w-8 shrink-0 md:hidden"
+                        onClick={() => setCompactToolsExpanded(true)}
+                        title="Show search & filters"
+                        aria-label="Show search & filters"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                      </Button>
+                    )}
 
+                    <div
+                      className={`items-center gap-1 shrink-0 ${
+                        compactToolsExpanded || activeFilterCount > 0
+                          ? "flex"
+                          : "hidden md:flex"
+                      }`}
+                    >
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="rounded-full h-8 w-8 shrink-0"
+                        onClick={() => {
+                          if (toolbarPillRef.current) {
+                            restingPillWidthRef.current = toolbarPillRef.current.offsetWidth
+                          }
+                          setCompactSearchExpanded(true)
+                        }}
+                        title="Search by patient name"
+                        aria-label="Search by patient name"
+                      >
+                        <Search className="w-3.5 h-3.5" />
+                      </Button>
+
+                      <DashboardFilterPopover
+                        canQueryAnswerState={canQueryAnswerState}
+                        answersFilter={answersFilter}
+                        setAnswersFilter={setAnswersFilter}
+                        genderFilter={genderFilter}
+                        setGenderFilter={setGenderFilter}
+                        selectedInsuranceIds={selectedInsuranceIds}
+                        setSelectedInsuranceIds={setSelectedInsuranceIds}
+                        isPrivateOnly={isPrivateOnly}
+                        setIsPrivateOnly={setIsPrivateOnly}
+                        availableInsurances={availableInsurances}
+                        insurancesLoading={insurancesLoading}
+                        ageRange={ageRange}
+                        setAgeRange={setAgeRange}
+                        customAgeMin={customAgeMin}
+                        setCustomAgeMin={setCustomAgeMin}
+                        customAgeMax={customAgeMax}
+                        setCustomAgeMax={setCustomAgeMax}
+                        dobFilter={dobFilter}
+                        setDobFilter={setDobFilter}
+                        searchAllHistorical={searchAllHistorical}
+                        setSearchAllHistorical={setSearchAllHistorical}
+                        showDatabaseSearch={statusFilter === "COMPLETED"}
+                        activeFilterCount={activeFilterCount}
+                        handleResetFilters={handleResetFilters}
+                        loadingHistoricalSearch={loadingHistoricalSearch}
+                        matchCount={filterCounts.all}
+                      />
+
+                      {compactToolsExpanded && activeFilterCount === 0 && (
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          className="rounded-full h-8 w-8 shrink-0 md:hidden text-muted-foreground"
+                          onClick={() => setCompactToolsExpanded(false)}
+                          title="Hide search & filters"
+                          aria-label="Hide search & filters"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  </>
+                )}
+          </div>
+        </div>
+
+        <div className="w-full max-w-[110rem] mx-auto flex-1 flex flex-col min-h-0">
+          {(canSeeRegisterAndCreate || showMetrics) ? (
+            <div className="shrink-0 mb-3 space-y-3">
+              <DashboardHeader
+                canSeeRegisterAndCreate={canSeeRegisterAndCreate}
+                onRegisterNewPatient={() => setShowPatientRegistrationModal(true)}
+                onCreateVisit={openVisitCreationModal}
+              />
+
+              <DashboardStats
+                showMetrics={showMetrics}
+                loading={dashboardStatsLoading}
+                totalOpen={dashboardStats?.totalOpen ?? 0}
+                totalCompleted={dashboardStats?.totalCompleted ?? 0}
+                totalWaitingForBilling={
+                  dashboardStats?.totalWaitingForBilling ?? 0
+                }
+              />
+            </div>
+          ) : null}
+
+          <div className="flex-1 min-h-0 bg-card/60 backdrop-blur-xl border border-border/50 rounded-3xl shadow-lg flex flex-col overflow-hidden">
               {/* Visits list - scrollable inside the container */}
               <div
                 onScroll={handleVisitsContainerScroll}
-                className={`flex-1 min-h-0 overflow-y-auto p-4 md:p-6 ${mobileSearchActive ? "hidden md:block" : ""}`}
+                className={`flex-1 min-h-0 overflow-y-auto p-2 sm:p-4 md:p-6 ${mobileSearchActive ? "hidden md:block" : ""}`}
               >
                 {/* Visits / Patients view */}
                 <div
                     className={
                       viewMode === "grid"
-                        ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"
+                        ? "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3"
                         : "space-y-2"
                     }
                   >
@@ -2405,7 +2938,7 @@ export default function DashboardPage() {
                     )}
                     {loading ? (
                       viewMode === "grid" ? (
-                        <div className="col-span-full grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                        <div className="col-span-full grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3">
                           {[...Array(6)].map((_, idx) => (
                             <div
                               key={idx}
@@ -2492,26 +3025,26 @@ export default function DashboardPage() {
                         return (
                           <div
                             key={visit.id}
-                            className={`p-4 bg-card/80 dark:bg-slate-900/70 backdrop-blur-sm border border-border/50 dark:border-slate-800 rounded-2xl hover:bg-card/90 dark:hover:bg-slate-900/90 hover:shadow-md transition-all duration-200 ${viewMode === "grid" ? "h-full" : ""}`}
+                            className={`p-3 sm:p-4 bg-card/80 dark:bg-slate-900/70 backdrop-blur-sm border border-border/50 dark:border-slate-800 rounded-2xl hover:bg-card/90 dark:hover:bg-slate-900/90 hover:shadow-md transition-all duration-200 ${viewMode === "grid" ? "h-full" : ""}`}
                           >
                             <div
                               className={
                                 viewMode === "grid"
-                                  ? "h-full flex flex-col justify-between gap-4"
+                                  ? "h-full flex flex-col justify-between items-center text-center gap-3"
                                   : "flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 lg:gap-3"
                               }
                             >
                               <div
                                 className={
                                   viewMode === "grid"
-                                    ? "space-y-2"
+                                    ? "w-full flex flex-col items-center text-center space-y-1.5"
                                     : "flex items-center gap-3 flex-1"
                                 }
                               >
                                 <div
                                   className={
                                     viewMode === "grid"
-                                      ? "flex items-center gap-2"
+                                      ? "flex items-center justify-center gap-2 flex-wrap"
                                       : "contents"
                                   }
                                 >
@@ -2607,12 +3140,8 @@ export default function DashboardPage() {
                                     )}
                                   </div>
                                 </div>
-                                <div className="min-w-0">
-                                  <p className="text-sm text-muted-foreground truncate">
-                                    {new Date(
-                                      visit.visitDate,
-                                    ).toLocaleDateString()}
-                                  </p>
+                                <div className={`min-w-0 ${viewMode === "grid" ? "flex flex-col items-center w-full space-y-1.5" : ""}`}>
+                                  <VisitDateLabel visitDate={visit.visitDate} />
                                   {(() => {
                                     const activeDeptInfo =
                                       getVisitActiveDepartmentInfo(visit)
@@ -2630,14 +3159,17 @@ export default function DashboardPage() {
                                     const isPillCancelled =
                                       activeDeptInfo.status === "CANCELLED"
                                     const isUserActiveDept =
-                                      activeDeptInfo.activeDept &&
-                                      (isUserDept(
-                                        activeDeptInfo.activeDept.department
-                                          ?.id,
-                                      ) ||
-                                        isUserDept(
-                                          activeDeptInfo.activeDept.id,
-                                        ))
+                                      (activeDeptInfo.activeDept &&
+                                        (isUserDept(
+                                          activeDeptInfo.activeDept.department
+                                            ?.id,
+                                        ) ||
+                                          isUserDept(
+                                            activeDeptInfo.activeDept.id,
+                                          ))) ||
+                                      (hasLabRole &&
+                                        activeDeptInfo.displayName ===
+                                          "Laboratory")
                                     const canSeeActivePillDuration =
                                       canViewAllDeptTimes ||
                                       Boolean(isUserActiveDept)
@@ -2651,6 +3183,22 @@ export default function DashboardPage() {
                                       canUserUncancelDepartment(visit, activeDeptInfo.activeDept)
                                     )
 
+                                    const medlabItemsForHierarchy =
+                                      medlabRequestsByVisit[visit.id] || []
+                                    const hasRealLabDeptInHierarchy =
+                                      activeDeptInfo.allDepts.some(
+                                        (d) =>
+                                          isLabVisitDepartment(d) &&
+                                          String(d.status || "").toUpperCase() !==
+                                            "CANCELLED",
+                                      )
+                                    const hasVirtualLabChild =
+                                      medlabItemsForHierarchy.length > 0 &&
+                                      !hasRealLabDeptInHierarchy
+                                    const totalHierarchyCount =
+                                      activeDeptInfo.allDepts.length +
+                                      (hasVirtualLabChild ? 1 : 0)
+
                                     const pillButton = (
                                       <button
                                         type="button"
@@ -2663,7 +3211,7 @@ export default function DashboardPage() {
                                             setDepartmentToUncancel({ visit, dept: activeDeptInfo.activeDept })
                                           }
                                         }}
-                                        className={`group inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-secondary/15 hover:bg-secondary/25 dark:bg-slate-800/80 dark:hover:bg-slate-800 text-foreground border border-border/60 hover:border-border transition-all shadow-2xs cursor-pointer select-none ${
+                                        className={`group inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-secondary/15 hover:bg-secondary/25 dark:bg-slate-800/80 dark:hover:bg-slate-800 text-foreground border border-border/60 hover:border-border transition-all shadow-2xs cursor-pointer select-none whitespace-nowrap max-w-full ${
                                           canUncancelActivePill ? "hover:border-rose-400" : ""
                                         }`}
                                         title={
@@ -2687,7 +3235,7 @@ export default function DashboardPage() {
                                             <span className="relative inline-flex rounded-full h-2 w-2 bg-teal-500"></span>
                                           )}
                                         </span>
-                                        <span className="font-semibold truncate max-w-[130px] sm:max-w-[170px]">
+                                        <span className="font-semibold truncate max-w-[115px] sm:max-w-[170px]">
                                           {activeDeptInfo.displayName}
                                         </span>
                                         {activeDeptInfo.activeDept &&
@@ -2708,22 +3256,18 @@ export default function DashboardPage() {
                                         {isPillActive &&
                                           activeDeptInfo.duration &&
                                           canSeeActivePillDuration && (
-                                            <span className="text-[11px] text-muted-foreground font-normal">
+                                            <span className="text-[11px] text-muted-foreground font-normal whitespace-nowrap shrink-0">
                                               • {activeDeptInfo.duration}
                                             </span>
                                           )}
                                         {isPillPending && (
-                                          <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
+                                          <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium whitespace-nowrap shrink-0">
                                             (Pending)
                                           </span>
                                         )}
-                                        {activeDeptInfo.allDepts.length >
-                                          1 && (
+                                        {totalHierarchyCount > 1 && (
                                           <span className="text-[11px] bg-primary/10 text-primary font-bold px-1.5 py-0.2 rounded-full">
-                                            {
-                                              activeDeptInfo.allDepts
-                                                .length
-                                            }
+                                            {totalHierarchyCount}
                                           </span>
                                         )}
                                         <ChevronDown className="w-3 h-3 text-muted-foreground group-hover:text-foreground transition-colors ml-0.5 flex-shrink-0" />
@@ -2739,28 +3283,19 @@ export default function DashboardPage() {
                                           <PopoverContent
                                             align="start"
                                             sideOffset={6}
-                                            className="w-80 sm:w-96 p-4 shadow-xl z-[150] bg-popover/95 backdrop-blur-xl border border-border/80"
+                                            className="w-72 sm:w-80 p-3 shadow-xl z-[150] bg-popover/95 backdrop-blur-xl border border-border/80"
                                           >
-                                            <div className="space-y-3">
-                                              <div className="flex items-center justify-between pb-2 border-b border-border/40">
-                                                <h4 className="font-semibold text-xs text-foreground">
-                                                  Visit Departments
+                                            <div className="space-y-2">
+                                              <div className="flex items-center justify-between pb-1.5 border-b border-border/40">
+                                                <h4 className="font-semibold text-[11px] uppercase tracking-wide text-muted-foreground">
+                                                  Departments
                                                 </h4>
-                                                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
-                                                  {
-                                                    activeDeptInfo.allDepts
-                                                      .length
-                                                  }{" "}
-                                                  department
-                                                  {activeDeptInfo.allDepts
-                                                    .length === 1
-                                                    ? ""
-                                                    : "s"}
+                                                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">
+                                                  {totalHierarchyCount}
                                                 </span>
                                               </div>
 
-                                              {activeDeptInfo.allDepts
-                                                .length === 0 ? (
+                                              {totalHierarchyCount === 0 ? (
                                                 <div className="flex items-start gap-3 p-3 rounded-xl bg-muted/40 border border-border/40">
                                                   <div className="mt-0.5 h-7 w-7 rounded-full bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center flex-shrink-0">
                                                     <Clock className="w-3.5 h-3.5" />
@@ -2793,9 +3328,40 @@ export default function DashboardPage() {
                                                   </div>
                                                 </div>
                                               ) : (
-                                                <div className="relative pl-4 space-y-3 before:absolute before:left-1.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-border/60">
-                                                  {activeDeptInfo.allDepts.map(
-                                                    (dept, idx) => {
+                                                <div className="space-y-1.5">
+                                                  {(() => {
+                                                    const rootDepts =
+                                                      visit.departments || []
+                                                    const orderedEntries: Array<{
+                                                      dept: Visit["departments"][number]
+                                                      isChild: boolean
+                                                    }> = []
+                                                    for (const rootDept of rootDepts) {
+                                                      orderedEntries.push({
+                                                        dept: rootDept,
+                                                        isChild: false,
+                                                      })
+                                                      for (const child of rootDept.childVisitDepartments ||
+                                                        []) {
+                                                        orderedEntries.push({
+                                                          dept: child,
+                                                          isChild: true,
+                                                        })
+                                                      }
+                                                    }
+                                                    if (
+                                                      orderedEntries.length === 0
+                                                    ) {
+                                                      for (const d of activeDeptInfo.allDepts) {
+                                                        orderedEntries.push({
+                                                          dept: d,
+                                                          isChild: false,
+                                                        })
+                                                      }
+                                                    }
+                                                    return orderedEntries
+                                                  })().map(
+                                                    ({ dept, isChild }, idx) => {
                                                       const status = String(
                                                         dept.status || "",
                                                       ).toUpperCase()
@@ -2818,27 +3384,19 @@ export default function DashboardPage() {
                                                         isUserDept(dept.id)
                                                       const canSeeThisDeptTimes =
                                                         canViewAllDeptTimes ||
-                                                        Boolean(isThisUserDept)
+                                                        Boolean(isThisUserDept) ||
+                                                        (hasLabRole &&
+                                                          isLabVisitDepartment(
+                                                            dept,
+                                                          ))
                                                       const canUncancelThisDept =
                                                         canUserUncancelDepartment(visit, dept)
 
                                                       return (
                                                         <div
                                                           key={dept.id || idx}
-                                                          className="relative group"
+                                                          className={`relative group ${isChild ? "ml-3 pl-2.5 border-l border-border/70" : ""}`}
                                                         >
-                                                          {/* Timeline indicator node */}
-                                                          <div
-                                                            className={`absolute -left-4 top-2 h-3 w-3 rounded-full border-2 border-background ${
-                                                              isActive
-                                                                ? "bg-blue-500 ring-2 ring-blue-500/30"
-                                                                : isCompleted
-                                                                  ? "bg-emerald-500"
-                                                                  : isCancelled
-                                                                    ? "bg-rose-500"
-                                                                    : "bg-amber-400"
-                                                            }`}
-                                                          />
                                                           <div
                                                             onDoubleClick={(e) => {
                                                               e.stopPropagation()
@@ -2846,76 +3404,75 @@ export default function DashboardPage() {
                                                                 setDepartmentToUncancel({ visit, dept })
                                                               }
                                                             }}
-                                                            className={`p-3 rounded-xl border transition-colors ${
+                                                            className={`px-2.5 py-1.5 rounded-lg border transition-colors ${
                                                               canUncancelThisDept
-                                                                ? "cursor-pointer hover:border-rose-400/80 dark:hover:border-rose-500/80 hover:ring-1 hover:ring-rose-400/50"
+                                                                ? "cursor-pointer hover:border-rose-400/80 dark:hover:border-rose-500/80"
                                                                 : ""
                                                             } ${
                                                               isActive
-                                                                ? "bg-blue-50/50 dark:bg-blue-950/20 border-blue-200/60 dark:border-blue-800/40"
+                                                                ? "bg-blue-50/40 dark:bg-blue-950/20 border-blue-200/60 dark:border-blue-800/40"
                                                                 : isCompleted
                                                                   ? "bg-emerald-50/30 dark:bg-emerald-950/10 border-border/40"
                                                                   : isCancelled
                                                                     ? "bg-rose-50/30 dark:bg-rose-950/10 border-border/40"
-                                                                    : "bg-muted/30 border-border/40"
+                                                                    : "bg-muted/20 border-border/40"
                                                             }`}
                                                           >
                                                             <div className="flex items-center justify-between gap-2">
-                                                              <span className="font-semibold text-xs text-foreground truncate">
-                                                                {dept.department
-                                                                  ?.name ||
-                                                                  "Unknown Department"}
-                                                              </span>
-                                                              <div className="flex items-center gap-1.5 flex-shrink-0">
+                                                              <div className="flex items-center gap-1.5 min-w-0">
+                                                                <span
+                                                                  className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                                                                    isActive
+                                                                      ? "bg-blue-500"
+                                                                      : isCompleted
+                                                                        ? "bg-emerald-500"
+                                                                        : isCancelled
+                                                                          ? "bg-rose-500"
+                                                                          : "bg-amber-400"
+                                                                  }`}
+                                                                />
+                                                                <span className="font-medium text-xs text-foreground truncate">
+                                                                  {dept.department
+                                                                    ?.name ||
+                                                                    "Unknown Department"}
+                                                                </span>
+                                                              </div>
+                                                              <div className="flex items-center gap-1 flex-shrink-0">
                                                                 {canUserSeeDeptAnswerStatus(dept) && (
                                                                   dept.hasFinalizedConsultationAnswers ? (
-                                                                    <span
-                                                                      className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-full font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
-                                                                      title="Consultation answers finalised"
-                                                                    >
-                                                                      <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 stroke-[2.5]" />
-                                                                      Finalised
-                                                                    </span>
+                                                                    <Check
+                                                                      className="w-3 h-3 text-emerald-600 dark:text-emerald-400 stroke-[2.5]"
+                                                                      aria-label="Finalised"
+                                                                    />
                                                                   ) : dept.answerId ? (
                                                                     <span
-                                                                      className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-full font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
-                                                                      title="Consultation answers in draft"
-                                                                    >
-                                                                      <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                                                                      Draft
-                                                                    </span>
-                                                                  ) : (
-                                                                    <span
-                                                                      className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-full text-muted-foreground bg-muted/40 border border-border/40"
-                                                                      title="No consultation answers recorded"
-                                                                    >
-                                                                      <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/40" />
-                                                                      Pending
-                                                                    </span>
-                                                                  )
+                                                                      className="w-1.5 h-1.5 rounded-full bg-amber-400"
+                                                                      title="Draft answers"
+                                                                    />
+                                                                  ) : null
                                                                 )}
                                                                 <span
-                                                                  className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
+                                                                  className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
                                                                     isActive
-                                                                      ? "bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/20"
+                                                                      ? "bg-blue-500/15 text-blue-700 dark:text-blue-300"
                                                                       : isCompleted
-                                                                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20"
+                                                                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                                                                         : isCancelled
-                                                                          ? "bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/20"
-                                                                          : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/20"
+                                                                          ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                                                                          : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
                                                                   }`}
                                                                 >
                                                                   {isPending
-                                                                    ? "Pending / Not started"
+                                                                    ? "Pending"
                                                                     : isCompleted
-                                                                      ? "Completed"
+                                                                      ? "Done"
                                                                       : isCancelled
                                                                         ? canUncancelThisDept
-                                                                          ? "Cancelled (Double-click to restore)"
+                                                                          ? "Cancelled (2x click)"
                                                                           : "Cancelled"
                                                                         : "In Progress"}
                                                                 </span>
-                                                                {canUserCancelDepartment(dept) && (
+                                                                {canUserCancelDepartment(dept, visit) && (
                                                                   <button
                                                                     type="button"
                                                                     onClick={(e) => {
@@ -2924,9 +3481,9 @@ export default function DashboardPage() {
                                                                     }}
                                                                     title={`Cancel ${dept.department?.name || "department"}`}
                                                                     aria-label={`Cancel ${dept.department?.name || "department"}`}
-                                                                    className="p-1 rounded-full text-muted-foreground hover:text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/50 transition-colors cursor-pointer"
+                                                                    className="p-0.5 rounded-full text-muted-foreground hover:text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/50 transition-colors cursor-pointer"
                                                                   >
-                                                                    <X className="w-3.5 h-3.5" />
+                                                                    <X className="w-3 h-3" />
                                                                   </button>
                                                                 )}
                                                               </div>
@@ -3058,6 +3615,78 @@ export default function DashboardPage() {
                                                       )
                                                     },
                                                   )}
+                                                  {hasVirtualLabChild && (() => {
+                                                    const labDone = isLabCompletedUtil(visit, medlabItemsForHierarchy)
+                                                    const labHold = isLabOnHoldUtil(visit, medlabItemsForHierarchy)
+                                                    const labActive = isLabInCareUtil(visit, medlabItemsForHierarchy)
+                                                    const labReleased = medlabItemsForHierarchy.filter((i) => i.status === "RELEASED").length
+                                                    const earliestLabTime = medlabItemsForHierarchy
+                                                      .map((it) => it.orderedAt)
+                                                      .filter((v): v is string => Boolean(v))
+                                                      .sort()[0]
+                                                    const canSeeLabTime = canViewAllDeptTimes || hasLabRole
+                                                    return (
+                                                      <div
+                                                        key="virtual-lab-child"
+                                                        className="relative group ml-3 pl-2.5 border-l border-border/70"
+                                                      >
+                                                        <div
+                                                          className={`px-2.5 py-1.5 rounded-lg border transition-colors ${
+                                                            labActive
+                                                              ? "bg-blue-50/40 dark:bg-blue-950/20 border-blue-200/60 dark:border-blue-800/40"
+                                                              : labDone
+                                                                ? "bg-emerald-50/30 dark:bg-emerald-950/10 border-border/40"
+                                                                : "bg-muted/20 border-border/40"
+                                                          }`}
+                                                        >
+                                                          <div className="flex items-center justify-between gap-2">
+                                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                              <span
+                                                                className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                                                                  labActive
+                                                                    ? "bg-blue-500"
+                                                                    : labDone
+                                                                      ? "bg-emerald-500"
+                                                                      : "bg-amber-400"
+                                                                }`}
+                                                              />
+                                                              <span className="font-medium text-xs text-foreground truncate">
+                                                                Laboratory
+                                                              </span>
+                                                              <span className="text-[10px] text-muted-foreground shrink-0">
+                                                                {labReleased}/{medlabItemsForHierarchy.length}
+                                                              </span>
+                                                            </div>
+                                                            <span
+                                                              className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium shrink-0 ${
+                                                                labActive
+                                                                  ? "bg-blue-500/15 text-blue-700 dark:text-blue-300"
+                                                                  : labDone
+                                                                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                                                    : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                                              }`}
+                                                            >
+                                                              {labDone
+                                                                ? "Done"
+                                                                : labHold
+                                                                  ? "On Hold"
+                                                                  : labActive
+                                                                    ? "In Progress"
+                                                                    : "Pending"}
+                                                            </span>
+                                                          </div>
+                                                          {canSeeLabTime && earliestLabTime && (
+                                                            <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
+                                                              <span>Ordered: {formatDepartmentTime(earliestLabTime)}</span>
+                                                              <span className="font-medium text-blue-600 dark:text-blue-400">
+                                                                {formatDepartmentDuration(earliestLabTime, null)}
+                                                              </span>
+                                                            </div>
+                                                          )}
+                                                        </div>
+                                                      </div>
+                                                    )
+                                                  })()}
                                                 </div>
                                               )}
                                             </div>
@@ -3150,10 +3779,11 @@ export default function DashboardPage() {
                                 </div>
                               </div>
                               <div
-                                className={`flex items-center gap-2 flex-wrap ${viewMode === "grid" ? "justify-start" : "justify-end lg:justify-start lg:flex-nowrap"}`}
+                                className={`flex items-center gap-2 flex-wrap ${viewMode === "grid" ? "justify-center w-full" : "justify-end lg:justify-start lg:flex-nowrap"}`}
                               >
                                 {(() => {
-                                  const matchingClinicianDepts = (visit.departments || []).filter((d) => {
+                                  const allFlattenedDepts = flattenVisitDepartments(visit.departments || [])
+                                  const matchingClinicianDepts = allFlattenedDepts.filter((d) => {
                                     const deptId = String(d?.department?.id || d?.id || "")
                                     const processors = (d as any)?.processors || []
                                     const isAssigned = processors.some(
@@ -3161,6 +3791,12 @@ export default function DashboardPage() {
                                     )
                                     return (deptId && userDepartmentIds.includes(deptId)) || isAssigned
                                   })
+
+                                  const matchingLabDept =
+                                    allFlattenedDepts.find((d) => {
+                                      const deptId = String(d?.department?.id || d?.id || "")
+                                      return isLabVisitDepartment(d) && deptId && userDepartmentIds.includes(deptId)
+                                    }) || allFlattenedDepts.find((d) => isLabVisitDepartment(d))
 
                                   const matchingActiveDept =
                                     matchingClinicianDepts.find((d) => {
@@ -3217,12 +3853,262 @@ export default function DashboardPage() {
                                       : "Start Consult"
 
                                   const showClinicianActions =
+                                    !hasLabRole &&
                                     canSeeVisitActionButtons &&
                                     canSeeConsultButton &&
                                     hasClinicianOrDoctorRole
 
+                                  const labProducts = matchingLabDept?.products || []
+                                  const medlabRequestItems = medlabRequestsByVisit[visit.id] || []
+                                  const medlabOrderItemCount = medlabRequestItems.length
+                                  const medlabReleasedCount = medlabRequestItems.filter(
+                                    (it) => it.status === "RELEASED",
+                                  ).length
+                                  const medlabInProgressCount = medlabRequestItems.filter(
+                                    (it) =>
+                                      it.status === "IN_PROGRESS" ||
+                                      it.status === "RESULTED" ||
+                                      it.status === "VERIFIED",
+                                  ).length
+                                  const hasLabProgress =
+                                    medlabReleasedCount > 0 || medlabInProgressCount > 0
+                                  const isLabAllDone =
+                                    medlabOrderItemCount > 0 &&
+                                    medlabReleasedCount === medlabOrderItemCount
+                                  const isLabContinue =
+                                    hasLabProgress ||
+                                    String(matchingLabDept?.status || "").toUpperCase() ===
+                                      "IN_PROGRESS" ||
+                                    String(matchingLabDept?.status || "").toUpperCase() ===
+                                      "ACTIVE"
+                                  const activeVisitFlags = clinicalFlagsByVisit[visit.id] || []
+                                  const hasCriticalFlag = activeVisitFlags.some(
+                                    (f) => String(f.severity || "").toUpperCase() === "CRITICAL",
+                                  )
+                                  const labBilledCount = labProducts.filter(
+                                    (p: any) => getVisitProductBillingState(p) === "BILLED",
+                                  ).length
+                                  const labUnbilledCount = labProducts.length - labBilledCount
+                                  const labTooltipItems: Array<MedlabRequestSummaryItem> =
+                                    labProducts.length > 0
+                                      ? labProducts.map((p: any) => {
+                                          const pName = p.product?.name || "Lab Examination"
+                                          const matched = medlabRequestItems.find(
+                                            (m) => m.name.toLowerCase() === String(pName).toLowerCase(),
+                                          )
+                                          return {
+                                            name: pName,
+                                            billingRequired: true,
+                                            billed: getVisitProductBillingState(p) === "BILLED",
+                                            status: matched?.status,
+                                          }
+                                        })
+                                      : medlabRequestItems
+                                  const labBillingBadge =
+                                    labProducts.length === 0
+                                      ? medlabOrderItemCount > 0
+                                        ? isLabAllDone
+                                          ? {
+                                              label: `Lab Completed (${medlabReleasedCount}/${medlabOrderItemCount})`,
+                                              tooltip: `All ${medlabOrderItemCount} lab exam(s) released`,
+                                              className:
+                                                "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800",
+                                            }
+                                          : hasLabProgress
+                                            ? {
+                                                label: `${medlabReleasedCount}/${medlabOrderItemCount} Done`,
+                                                tooltip: `${medlabReleasedCount} released, ${medlabInProgressCount} in progress of ${medlabOrderItemCount} exam(s)`,
+                                                className:
+                                                  "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800",
+                                              }
+                                            : {
+                                                label: `${medlabOrderItemCount} Lab Request${medlabOrderItemCount === 1 ? "" : "s"}`,
+                                                tooltip: `${medlabOrderItemCount} ordered lab exam(s) in MedLab`,
+                                                className:
+                                                  "bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950/40 dark:text-cyan-300 dark:border-cyan-800",
+                                              }
+                                        : {
+                                            label: "No Exams",
+                                            tooltip: "No lab exams ordered on this department yet",
+                                            className:
+                                              "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
+                                          }
+                                      : labUnbilledCount === 0
+                                      ? {
+                                          label: isLabAllDone
+                                            ? `Lab Completed (${medlabReleasedCount}/${medlabOrderItemCount})`
+                                            : hasLabProgress
+                                              ? `${medlabReleasedCount}/${medlabOrderItemCount} Done`
+                                              : "Exams Billed",
+                                          tooltip: `All ${labBilledCount} lab exam(s) have been billed`,
+                                          className:
+                                            "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800",
+                                        }
+                                      : labBilledCount > 0
+                                      ? {
+                                          label: `Partially Billed (${labBilledCount}/${labProducts.length})`,
+                                          tooltip: `${labBilledCount} billed, ${labUnbilledCount} not yet billed`,
+                                          className:
+                                            "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800",
+                                        }
+                                      : {
+                                          label: "Not Billed",
+                                          tooltip: `${labUnbilledCount} lab exam(s) not yet billed`,
+                                          className:
+                                            "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800",
+                                        }
+
                                   return (
                                     <>
+                                      {canViewClinicalFlags && activeVisitFlags.length > 0 && (
+                                        <Tooltip>
+                                          <TooltipTrigger asChild>
+                                            <span
+                                              className={`inline-flex items-center justify-center h-7 w-7 rounded-full border shrink-0 cursor-default ${
+                                                hasCriticalFlag
+                                                  ? "bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800"
+                                                  : "bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800"
+                                              }`}
+                                              aria-label={`${activeVisitFlags.length} active clinical flag(s)`}
+                                            >
+                                              <Flag className="w-3.5 h-3.5" />
+                                            </span>
+                                          </TooltipTrigger>
+                                          <TooltipContent className="max-w-xs p-2.5">
+                                            <div className="space-y-1.5 text-xs">
+                                              <p className="font-semibold text-foreground">
+                                                Active Clinical Flags ({activeVisitFlags.length})
+                                              </p>
+                                              <div className="space-y-1">
+                                                {activeVisitFlags.map((flag) => (
+                                                  <div key={flag.id} className="flex items-start gap-2">
+                                                    <span
+                                                      className={`shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
+                                                        String(flag.severity).toUpperCase() === "CRITICAL"
+                                                          ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                                                          : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                                      }`}
+                                                    >
+                                                      {flag.severity}
+                                                    </span>
+                                                    <div className="min-w-0">
+                                                      <div className="font-medium text-foreground truncate">
+                                                        {flag.title}
+                                                      </div>
+                                                      {flag.details && (
+                                                        <div className="text-[11px] text-muted-foreground line-clamp-2">
+                                                          {flag.details}
+                                                        </div>
+                                                      )}
+                                                    </div>
+                                                  </div>
+                                                ))}
+                                              </div>
+                                            </div>
+                                          </TooltipContent>
+                                        </Tooltip>
+                                      )}
+
+                                      {hasLabRole && (matchingLabDept || (medlabRequestsByVisit[visit.id] || []).length > 0) && (
+                                        <>
+                                          <Tooltip>
+                                            <TooltipTrigger asChild>
+                                              <span
+                                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border whitespace-nowrap ${labBillingBadge.className}`}
+                                              >
+                                                {labBillingBadge.label}
+                                              </span>
+                                            </TooltipTrigger>
+                                            <TooltipContent className="max-w-xs p-2.5">
+                                              {labTooltipItems.length === 0 ? (
+                                                <p className="text-xs">{labBillingBadge.tooltip}</p>
+                                              ) : (
+                                                <div className="space-y-1.5 text-xs">
+                                                  <p className="font-semibold text-foreground">
+                                                    Lab Requests ({labTooltipItems.length})
+                                                  </p>
+                                                  <div className="space-y-1">
+                                                    {labTooltipItems.map((item, idx) => {
+                                                      const st = String(item.status || "").toUpperCase()
+                                                      const statusLabel =
+                                                        st === "RELEASED"
+                                                          ? "Completed"
+                                                          : st === "VERIFIED"
+                                                            ? "Verified"
+                                                            : st === "IN_PROGRESS" || st === "RESULTED"
+                                                              ? "In Progress"
+                                                              : !item.billingRequired
+                                                                ? "Pending"
+                                                                : item.billed
+                                                                  ? "Pending"
+                                                                  : "Requires billing"
+                                                      const statusTone =
+                                                        st === "RELEASED"
+                                                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                                          : st === "VERIFIED" || st === "IN_PROGRESS" || st === "RESULTED"
+                                                            ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                                                            : !item.billingRequired || item.billed
+                                                              ? "bg-sky-500/15 text-sky-600 dark:text-sky-400"
+                                                              : "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                                                      return (
+                                                        <div
+                                                          key={idx}
+                                                          className="flex items-center justify-between gap-3"
+                                                        >
+                                                          <span className="truncate">{item.name}</span>
+                                                          <span
+                                                            className={`shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full ${statusTone}`}
+                                                          >
+                                                            {statusLabel}
+                                                          </span>
+                                                        </div>
+                                                      )
+                                                    })}
+                                                  </div>
+                                                </div>
+                                              )}
+                                            </TooltipContent>
+                                          </Tooltip>
+
+                                          <Tooltip>
+                                            <TooltipTrigger asChild>
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation()
+                                                  setNavigatingVisitId(visit.id)
+                                                  router.push(
+                                                    matchingLabDept
+                                                      ? `/lab?visitId=${visit.id}&visitDepartmentId=${matchingLabDept.id}`
+                                                      : `/lab?visitId=${visit.id}`,
+                                                  )
+                                                }}
+                                                disabled={navigatingVisitId === visit.id}
+                                                title={isLabAllDone ? "View Lab" : isLabContinue ? "Continue" : "Lab"}
+                                                aria-label={isLabAllDone ? "View Lab" : isLabContinue ? "Continue" : "Lab"}
+                                                className="h-9 w-9 sm:h-10 sm:w-10 bg-cyan-600 hover:bg-cyan-700 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
+                                              >
+                                                {navigatingVisitId === visit.id ? (
+                                                  <Loader2 className="w-4 h-4 flex-shrink-0 animate-spin" />
+                                                ) : isLabContinue && !isLabAllDone ? (
+                                                  <Play className="w-4 h-4 flex-shrink-0" />
+                                                ) : (
+                                                  <FlaskConical className="w-4 h-4 flex-shrink-0" />
+                                                )}
+                                              </button>
+                                            </TooltipTrigger>
+                                            <TooltipContent>
+                                              <p>
+                                                {isLabAllDone
+                                                  ? "View Lab"
+                                                  : isLabContinue
+                                                    ? "Continue"
+                                                    : "Lab"}
+                                              </p>
+                                            </TooltipContent>
+                                          </Tooltip>
+                                        </>
+                                      )}
                                       {canViewPatientHistory && (
                                         <Tooltip>
                                           <TooltipTrigger asChild>

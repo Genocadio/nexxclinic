@@ -1,5 +1,7 @@
 export const ADMIN_ROLE = "ADMIN"
 export const MANAGER_ROLE = "MANAGER"
+export const LAB_TECHNICIAN_ROLE = "LAB_TECHNICIAN"
+export const LAB_MANAGER_ROLE = "LAB_MANAGER"
 export const MEDICAL_REPORTS_ROLE = "MEDICAL_REPORTS"
 export const FINANCE_REPORTS_ROLE = "FINANCE_REPORTS"
 
@@ -64,3 +66,11 @@ export const canAccessBilling = (roles: string[]) => {
   // Only users with FINANCE or CASHIER roles can access billing
   return hasRole(roles, "FINANCE") || hasRole(roles, "CASHIER")
 }
+
+export const hasLabAccess = (roles: string[]) =>
+  hasRole(roles, ADMIN_ROLE) ||
+  hasRole(roles, LAB_MANAGER_ROLE) ||
+  hasRole(roles, LAB_TECHNICIAN_ROLE)
+
+export const canManageLab = (roles: string[]) =>
+  hasRole(roles, ADMIN_ROLE) || hasRole(roles, LAB_MANAGER_ROLE)

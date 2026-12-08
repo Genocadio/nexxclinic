@@ -30,6 +30,7 @@ import { toast } from "react-toastify";
 import { useAuth } from "@/lib/auth-context";
 import { isNoteUnreadForUser } from "@/lib/note-utils";
 import Header from "@/components/header";
+import { ClinicalFlagsBar } from "@/components/clinical/clinical-flags-bar";
 import InlineTryAgain from "@/components/inline-try-again";
 import { Button } from "@/components/ui/button";
 import {
@@ -610,6 +611,7 @@ function TriagePageInner() {
           isTerminalVisit={visit.status === "COMPLETED" || visit.status === "CANCELLED" || visit.status === "FINALISED"}
           onAddNote={handleAddNote}
           onMarkNotesViewed={handleMarkNotesViewed}
+          showClinicalFlags
         />
       </div>
 

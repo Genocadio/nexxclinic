@@ -10,7 +10,8 @@ import { useInsurances } from '@/hooks/auth-hooks'
 import { useInsuranceCoverages } from '@/hooks/insurances/coverage-rules'
 import { useSavePatientInsurance } from '@/hooks/patients/use-save-patient-insurance'
 import { CHECK_PATIENT_INSURANCE_CARD_NUMBER_QUERY } from '@/hooks/queries/patients'
-import { isDominantMemberRequired, calculateAge, sanitizePhoneInput } from '@/lib/validation-utils'
+import { isDominantMemberRequired, calculateAge } from '@/lib/validation-utils'
+import { PhoneInputWithCountry } from '@/components/ui/phone-input-with-country'
 import { splitWorkerName } from '@/lib/patient-display-utils'
 import {
   formatPatientShareDefaultInfo,
@@ -754,14 +755,10 @@ export function AddPatientInsuranceModal({
                           <label className="block text-xs font-medium text-foreground">
                             Principal member phone <span className="text-muted-foreground">(optional)</span>
                           </label>
-                          <Input
-                            {...register('dominantPhone', {
-                              onChange: (event) => {
-                                setValue('dominantPhone', sanitizePhoneInput(event.target.value), { shouldValidate: true })
-                              },
-                            })}
-                            placeholder="Phone number"
-                            className={formErrors.dominantPhone ? 'border-red-500 focus-visible:ring-red-300' : ''}
+                          <PhoneInputWithCountry
+                            value={watch('dominantPhone') || ''}
+                            onChange={(val) => setValue('dominantPhone', val, { shouldValidate: true })}
+                            aria-label="Principal member phone"
                           />
                           <FieldError message={formErrors.dominantPhone?.message} />
                         </div>
@@ -795,14 +792,11 @@ export function AddPatientInsuranceModal({
                         <label className="block text-xs font-medium text-foreground">
                           Principal member phone <span className="text-destructive">*</span>
                         </label>
-                        <Input
-                          {...register('dominantPhone', {
-                            onChange: (event) => {
-                              setValue('dominantPhone', sanitizePhoneInput(event.target.value), { shouldValidate: true })
-                            },
-                          })}
-                          placeholder="Phone number"
-                          className={formErrors.dominantPhone ? 'border-red-500 focus-visible:ring-red-300' : ''}
+                        <PhoneInputWithCountry
+                          value={watch('dominantPhone') || ''}
+                          onChange={(val) => setValue('dominantPhone', val, { shouldValidate: true })}
+                          required
+                          aria-label="Principal member phone"
                         />
                         <FieldError message={formErrors.dominantPhone?.message} />
                       </div>

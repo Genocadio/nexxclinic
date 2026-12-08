@@ -71,6 +71,7 @@ export const CREATE_DEPARTMENT_MUTATION = gql`
       data {
         id
         name
+        kind
         nursing
         supportRequests
         requestsProducts
@@ -123,6 +124,7 @@ export const UPDATE_DEPARTMENT_MUTATION = gql`
       data {
         id
         name
+        kind
         nursing
         supportRequests
         requestsProducts
@@ -175,6 +177,7 @@ export const REMOVE_DEPARTMENT_PROFILE_MUTATION = gql`
       data {
         id
         name
+        kind
         nursing
         supportRequests
         requestsProducts

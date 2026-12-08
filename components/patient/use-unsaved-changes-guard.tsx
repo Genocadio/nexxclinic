@@ -14,7 +14,9 @@ export function useUnsavedChangesGuard(onClose: () => void) {
       if (isBusy) return
       const close = () => {
         onClose()
-        afterClose?.()
+        if (typeof afterClose === "function") {
+          afterClose()
+        }
       }
 
       if (hasUnsavedChanges) {

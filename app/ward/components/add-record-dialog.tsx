@@ -5,6 +5,7 @@ import type { RecordType, ConsultationRecord, ScheduledTask, RecordItem } from "
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { IntelDatePicker } from "@/components/ui/intel-date-picker"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -367,16 +368,16 @@ export function AddRecordDialog({
               <div className="border rounded-lg p-3 space-y-3 bg-slate-50 dark:bg-slate-900">
                 <div className="space-y-2">
                   <Label htmlFor="date">Date</Label>
-                  <Input
-                    id="date"
-                    type="date"
+                  <IntelDatePicker
                     value={recordTime.toISOString().slice(0, 10)}
-                    onChange={(e) => {
+                    onChange={(val) => {
+                      if (!val) return
                       const newDate = new Date(recordTime)
-                      const [year, month, day] = e.target.value.split("-").map(Number)
+                      const [year, month, day] = val.split("-").map(Number)
                       newDate.setFullYear(year, month - 1, day)
                       setRecordTime(newDate)
                     }}
+                    aria-label="Record date"
                   />
                 </div>
               </div>

@@ -57,7 +57,7 @@ export function isVisitReturnedFromBilling(visit: Visit): boolean {
   if (isVisitDischarged(visit) || visit.status === "CANCELLED") return false;
   if (visit.hasReturnedFromBilling === true) return true;
 
-  const depts = visit.departments || [];
+  const depts = flattenVisitDepartments(visit.departments || []);
   return depts.some(
     (d) =>
       d.lastRoutingAction === "SENT_BACK" ||
@@ -71,7 +71,7 @@ export function isVisitReturnedFromBilling(visit: Visit): boolean {
 export function isVisitResultsReady(visit: Visit): boolean {
   if (isVisitDischarged(visit) || visit.status === "CANCELLED") return false;
 
-  const depts = visit.departments || [];
+  const depts = flattenVisitDepartments(visit.departments || []);
   const hasResultReadyAction = depts.some(
     (d) => d.lastRoutingAction === "RESULT_READY",
   );
@@ -163,7 +163,7 @@ export function isClinicianNeedsMe(
     return true;
   }
 
-  const depts = visit.departments || [];
+  const depts = flattenVisitDepartments(visit.departments || []);
   const consultDepts = depts.filter(
     (d) =>
       d.status !== "CANCELLED" &&
@@ -242,8 +242,8 @@ export function isClinicianInCare(
     if (hasExternalLoc) return true;
   }
 
-  // Check active departments
-  const depts = visit.departments || [];
+  // Check active departments (including child request departments)
+  const depts = flattenVisitDepartments(visit.departments || []);
   const activeDepts = depts.filter(
     (d) =>
       d.status !== "CANCELLED" &&
@@ -270,7 +270,7 @@ export function isClinicianOnHold(visit: Visit): boolean {
   if ((visit.status as string) === "PAUSED" || (visit.status as string) === "ON_HOLD") {
     return true;
   }
-  const depts = visit.departments || [];
+  const depts = flattenVisitDepartments(visit.departments || []);
   return depts.some((d) => (d.status as string) === "ON_HOLD");
 }
 

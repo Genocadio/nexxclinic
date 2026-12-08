@@ -60,6 +60,14 @@ export function useVisitDepartmentNotes(
   };
 }
 
+export interface AddVisitDepartmentNoteOptions {
+  targetUserIds?: string[];
+  requiresAck?: boolean;
+  referenceType?: string;
+  referenceId?: string;
+  referenceLabel?: string;
+}
+
 export function useAddVisitDepartmentNote() {
   const [mutation, { loading, error }] = useMutation(
     ADD_VISIT_DEPARTMENT_NOTE_MUTATION,
@@ -69,8 +77,11 @@ export function useAddVisitDepartmentNote() {
     visitDepartmentId: string,
     content: string,
     noteType: string,
-    targetUserIds: string[] = [],
+    targetUserIdsOrOptions: string[] | AddVisitDepartmentNoteOptions = [],
   ): Promise<ApiResponse<any>> => {
+    const opts: AddVisitDepartmentNoteOptions = Array.isArray(targetUserIdsOrOptions)
+      ? { targetUserIds: targetUserIdsOrOptions }
+      : targetUserIdsOrOptions || {};
     try {
       const result = await mutation({
         variables: {
@@ -78,7 +89,11 @@ export function useAddVisitDepartmentNote() {
             visitDepartmentId,
             content,
             noteType,
-            targetUserId: targetUserIds,
+            targetUserId: opts.targetUserIds || [],
+            ...(typeof opts.requiresAck === "boolean" ? { requiresAck: opts.requiresAck } : {}),
+            ...(opts.referenceType ? { referenceType: opts.referenceType } : {}),
+            ...(opts.referenceId ? { referenceId: opts.referenceId } : {}),
+            ...(opts.referenceLabel ? { referenceLabel: opts.referenceLabel } : {}),
           },
         },
       });

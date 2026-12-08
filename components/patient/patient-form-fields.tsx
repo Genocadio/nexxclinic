@@ -27,15 +27,15 @@ import {
 } from "@/components/ui/command"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field-error"
-import { Check, ChevronsUpDown } from "lucide-react"
+import { Check, ChevronsUpDown, Plus } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { getInsuranceSaveKey } from "@/components/patient/patient-insurance-save"
 import {
   formatPatientShareDefaultInfo,
   getPatientShareDefaultInfo,
 } from "@/lib/insurance-utils"
+import { PhoneInputWithCountry } from "@/components/ui/phone-input-with-country"
 import {
-  sanitizePhoneInput,
   calculateAge,
   isDominantMemberRequired,
   validateDateOfBirth,
@@ -43,7 +43,7 @@ import {
   parseRwandaNationalId,
   checkRwandaNationalIdMismatch,
 } from "@/lib/validation-utils"
-import { DatePickerGrid } from "@/components/ui/date-picker-grid"
+import { IntelDatePicker } from "@/components/ui/intel-date-picker"
 import {
   COUNTRIES,
   RWANDA_PROVINCES,
@@ -67,6 +67,7 @@ export interface PatientFormFieldsProps {
   onVillageChange?: (village: string, cell?: string, sector?: string, district?: string, province?: string) => void
   onUpdateInsurance: (index: number, field: string, value: string | number | boolean) => void
   onRemoveInsurance: (index: number) => void
+  onAddInsurance?: () => void
   availableInsurances: InsuranceProvider[]
   loading?: boolean
   dateError?: string
@@ -88,7 +89,9 @@ export default function PatientFormFields({
   onVillageChange,
   onUpdateInsurance,
   onRemoveInsurance,
+  onAddInsurance,
   availableInsurances,
+  loading,
   dateError,
   fieldErrors = {},
   insuranceSaveErrors = {},
@@ -234,10 +237,11 @@ export default function PatientFormFields({
           <label className="block text-xs sm:text-sm font-medium text-foreground mb-1 sm:mb-1.5">
             Date of Birth *
           </label>
-          <DatePickerGrid
-            key={formData.dateOfBirth || "empty"}
+          <IntelDatePicker
             value={formData.dateOfBirth}
+            maxYear={new Date().getFullYear()}
             onChange={(date) => onFieldChange("dateOfBirth", date)}
+            inputClassName={solidFieldClass}
           />
           {formData.dateOfBirth && dobValidation?.valid && (
             <p className="text-xs text-muted-foreground mt-1">
@@ -309,15 +313,11 @@ export default function PatientFormFields({
           <label className="block text-xs sm:text-sm font-medium text-foreground mb-1 sm:mb-1.5">
             Phone Number
           </label>
-          <Input
-            type="tel"
+          <PhoneInputWithCountry
             value={fieldValue(formData.contactInfo?.phone)}
-            onChange={(e) =>
-              onFieldChange("contactInfo.phone", sanitizePhoneInput(e.target.value))
-            }
-            onBlur={() => onFieldBlur?.("contactInfo.phone", formData.contactInfo?.phone || "")}
-            placeholder="e.g. 0788 123 456 or +250 788 123 456"
-            className={solidFieldClass}
+            onChange={(val) => onFieldChange("contactInfo.phone", val)}
+            inputClassName={solidFieldClass}
+            aria-label="Phone Number"
           />
         </div>
       </div>
@@ -846,7 +846,7 @@ export default function PatientFormFields({
           {formData.contactInfo?.address?.country && (
             <div>
               <label className="block text-xs sm:text-sm font-medium text-foreground mb-1 sm:mb-1.5">
-                Street / Additional Address (optional)
+                Street / Address
               </label>
               <Input
                 type="text"
@@ -869,17 +869,39 @@ export default function PatientFormFields({
       <div
         className={`${solidPanelClass} border-t p-2 sm:p-3`}
       >
-        <div className="mb-1 sm:mb-2">
-          <h3 className="text-sm sm:text-lg font-semibold">Insurance</h3>
-          <p className="text-[12px] text-muted-foreground mt-0.5">
-            No insurance means private billing. Changes are saved when you submit this form.
-          </p>
-          {!canAddInsurance && (formData.insurances?.length ?? 0) > 0 && (
-            <p className="text-[12px] text-amber-600 dark:text-amber-400 mt-0.5">
-              Complete existing insurance details before adding another
-            </p>
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm sm:text-base font-semibold">Insurance</h3>
+            {!hasInsurances && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-muted text-muted-foreground border border-border/60">
+                Private
+              </span>
+            )}
+          </div>
+          {onAddInsurance && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onAddInsurance}
+              disabled={!canAddInsurance || loading}
+              title={
+                !canAddInsurance
+                  ? "Please complete all required fields on the current insurance first"
+                  : undefined
+              }
+              className="rounded-full gap-1 px-3 h-8 text-xs shrink-0 whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Insurance</span>
+            </Button>
           )}
         </div>
+        {!canAddInsurance && hasInsurances && (
+          <p className="text-[12px] text-amber-600 dark:text-amber-400 mb-2">
+            Complete existing insurance details before adding another
+          </p>
+        )}
 
         {formData.insurances?.map((insurance, index) => {
           const insuranceKey =
@@ -1271,18 +1293,17 @@ export default function PatientFormFields({
                               <label className="block text-xs sm:text-sm font-medium text-foreground mb-1">
                                 Phone
                               </label>
-                              <Input
-                                type="tel"
+                              <PhoneInputWithCountry
                                 value={insurance.dominantMember?.phone || ""}
-                                onChange={(e) =>
+                                onChange={(val) =>
                                   onUpdateInsurance(
                                     index,
                                     "dominantMember.phone",
-                                    sanitizePhoneInput(e.target.value),
+                                    val,
                                   )
                                 }
-                                placeholder="Phone number"
-                                className={solidFieldClass}
+                                inputClassName={solidFieldClass}
+                                aria-label="Principal member phone"
                               />
                             </div>
                           </div>
@@ -1324,19 +1345,18 @@ export default function PatientFormFields({
                         <label className="block text-xs sm:text-sm font-medium text-foreground mb-1">
                           Phone <span className="text-red-500">*</span>
                         </label>
-                        <Input
-                          type="tel"
+                        <PhoneInputWithCountry
                           value={insurance.dominantMember?.phone || ""}
-                          onChange={(e) =>
+                          onChange={(val) =>
                             onUpdateInsurance(
                               index,
                               "dominantMember.phone",
-                              sanitizePhoneInput(e.target.value),
+                              val,
                             )
                           }
-                          placeholder="Phone number"
-                          className={solidFieldClass}
                           required
+                          inputClassName={solidFieldClass}
+                          aria-label="Principal member phone"
                         />
                       </div>
                     </div>
@@ -1406,14 +1426,11 @@ export default function PatientFormFields({
               <SelectItem value="Other">Other</SelectItem>
             </SelectContent>
           </Select>
-          <Input
-            type="tel"
+          <PhoneInputWithCountry
             value={fieldValue(formData.emergencyContact?.phone)}
-            onChange={(e) =>
-              onFieldChange("emergencyContact.phone", e.target.value)
-            }
-            placeholder="Phone number"
-            className={solidFieldClass}
+            onChange={(val) => onFieldChange("emergencyContact.phone", val)}
+            inputClassName={solidFieldClass}
+            aria-label="Emergency contact phone"
           />
           </div>
         )}

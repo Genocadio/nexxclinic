@@ -64,7 +64,7 @@ export interface LabRecordConfig {
 export interface FormField {
   id: string
   label: string
-  type: 'text' | 'email' | 'number' | 'textarea' | 'select' | 'checkbox' | 'radio' | 'date' | 'table' | 'labRecord' | 'diagnosticRecord' | 'medicationLongForm' | 'medicationMiniForm' | 'actionListener'
+  type: 'text' | 'email' | 'number' | 'textarea' | 'select' | 'checkbox' | 'radio' | 'date' | 'table' | 'labRecord' | 'diagnosticRecord' | 'medicationLongForm' | 'medicationMiniForm' | 'actionListener' | 'ordersListener'
   placeholder?: string
   required: boolean
   hideLabel?: boolean

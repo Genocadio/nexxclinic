@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { useProductSearch } from "@/hooks/products/hooks";
+import { useDepartments } from "@/hooks/departments/hooks";
 import type { FormBlock, LabRow } from "@/lib/formbuilder-storage";
 import { fbGenId } from "@/lib/formbuilder-storage";
 
@@ -1090,6 +1091,282 @@ function ProductListenerBlock({
   );
 }
 
+// ─── Orders Listener Block ────────────────────────────────────────────────────
+
+function OrdersListenerBlock({ block, isActive, onChange, onActivate }: MedBlockProps) {
+  const scope = block.ordersListenerScope || "all";
+  const departmentIds = block.ordersListenerDepartmentIds || [];
+  const allowAdd = block.ordersListenerAllowAdd !== false;
+  const allowRemove = block.ordersListenerAllowRemove !== false;
+  const showPending = block.ordersListenerShowPending !== false;
+  const showResults = block.ordersListenerShowResults !== false;
+  const showCancelled = block.ordersListenerShowCancelled !== false;
+  const liveUpdates = block.ordersListenerLiveUpdates !== false;
+
+  const [deptSearch, setDeptSearch] = useState("");
+  const { departments } = useDepartments({
+    input: { supportRequests: true, size: 500 },
+  });
+  const supportDepartments = (departments || []).filter((d) => d.supportRequests);
+  const filteredSupportDepartments = supportDepartments.filter((d) => {
+    const q = deptSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (d.name || "").toLowerCase().includes(q) ||
+      String(d.kind || "").toLowerCase().includes(q)
+    );
+  });
+  const selectedDepts = supportDepartments.filter((d) =>
+    departmentIds.includes(String(d.id)),
+  );
+  const selectedDeptNames = selectedDepts.map((d) => d.name);
+
+  const toggleDepartmentId = (deptId: string) => {
+    const id = String(deptId);
+    const next = departmentIds.includes(id)
+      ? departmentIds.filter((x) => x !== id)
+      : [...departmentIds, id];
+    onChange({ ordersListenerDepartmentIds: next });
+  };
+
+  return (
+    <div onClick={onActivate} className="space-y-1">
+      <div className="rounded-lg border border-cyan-200 dark:border-cyan-900/60 bg-cyan-50/40 dark:bg-cyan-950/20 p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-sm font-medium text-cyan-800 dark:text-cyan-200">
+            <span>📋</span>
+            <span>{block.label || "Orders & Lab Results"}</span>
+          </div>
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 font-medium">
+            {scope === "all"
+              ? "All Support Depts"
+              : selectedDeptNames.length > 0
+                ? selectedDeptNames.join(", ")
+                : scope === "single"
+                  ? "Select 1 Dept"
+                  : "Select Depts"}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+          {allowAdd && (
+            <span className="px-2 py-0.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300">
+              + Can Add Orders
+            </span>
+          )}
+          {allowRemove && (
+            <span className="px-2 py-0.5 rounded-full border border-border/60 bg-background/80">
+              Can Remove Pending
+            </span>
+          )}
+          {showPending && (
+            <span className="px-2 py-0.5 rounded-full border border-border/60 bg-background/80">
+              Pending &amp; In-Progress
+            </span>
+          )}
+          {showResults && (
+            <span className="px-2 py-0.5 rounded-full border border-border/60 bg-background/80">
+              Released Results
+            </span>
+          )}
+          {showCancelled && (
+            <span className="px-2 py-0.5 rounded-full border border-border/60 bg-background/80">
+              Cancelled / Not Done
+            </span>
+          )}
+          {liveUpdates && (
+            <span className="px-2 py-0.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+              Live SSE
+            </span>
+          )}
+        </div>
+        <p className="text-[11px] text-muted-foreground/80 italic pt-1 border-t border-cyan-200/60 dark:border-cyan-800/40">
+          {scope === "single"
+            ? "Single-department mode: clicking Add jumps directly into searching exams/products for that department."
+            : "Multi-department mode: clicking Add lets clinicians pick a configured department, search items, and attach notes."}
+        </p>
+      </div>
+
+      {isActive && (
+        <ConfigSection title="Orders listener settings">
+          <CfgField label="Section label">
+            <Input
+              className="h-7 text-sm"
+              value={block.label ?? ""}
+              onChange={(e) => onChange({ label: e.target.value })}
+              placeholder="Orders & Lab Results"
+            />
+          </CfgField>
+
+          <CfgField label="Department scope">
+            <select
+              value={scope}
+              onChange={(e) => {
+                const nextScope = e.target.value as "all" | "single" | "selected";
+                onChange({
+                  ordersListenerScope: nextScope,
+                  ordersListenerDepartmentIds:
+                    nextScope === "single"
+                      ? departmentIds.slice(0, 1)
+                      : nextScope === "all"
+                        ? []
+                        : departmentIds,
+                });
+              }}
+              className="w-full h-8 rounded-md border border-input bg-background px-2 text-xs"
+            >
+              <option value="all">All support departments</option>
+              <option value="single">Single department only</option>
+              <option value="selected">Selected list of departments</option>
+            </select>
+          </CfgField>
+
+          {(scope === "single" || scope === "selected") && (
+            <CfgField
+              label={
+                scope === "single"
+                  ? "Target department"
+                  : `Allowed departments (${selectedDepts.length})`
+              }
+            >
+              <div className="space-y-2">
+                {selectedDepts.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {selectedDepts.map((d) => (
+                      <span
+                        key={d.id}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[11px] font-medium"
+                      >
+                        <span>{d.name}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ordersListenerDepartmentIds: departmentIds.filter(
+                                (id) => id !== String(d.id),
+                              ),
+                            })
+                          }
+                          className="hover:text-destructive cursor-pointer"
+                          title={`Remove ${d.name}`}
+                          aria-label={`Remove ${d.name}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                  <Input
+                    value={deptSearch}
+                    onChange={(e) => setDeptSearch(e.target.value)}
+                    placeholder="Search support departments…"
+                    className="h-7 pl-7 text-xs"
+                  />
+                </div>
+
+                <div className="max-h-36 overflow-y-auto space-y-0.5 rounded-md border border-border/60 p-1 bg-background">
+                  {filteredSupportDepartments.length === 0 ? (
+                    <p className="p-2 text-xs text-muted-foreground">
+                      No matching support departments.
+                    </p>
+                  ) : (
+                    filteredSupportDepartments.map((d) => {
+                      const id = String(d.id);
+                      const isSelected = departmentIds.includes(id);
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => {
+                            if (scope === "single") {
+                              onChange({ ordersListenerDepartmentIds: [id] });
+                              setDeptSearch("");
+                            } else {
+                              toggleDepartmentId(id);
+                            }
+                          }}
+                          className={`w-full px-2 py-1 rounded text-left text-xs flex items-center justify-between gap-2 transition-colors ${
+                            isSelected
+                              ? "bg-primary/10 text-primary font-medium"
+                              : "hover:bg-muted/60 text-foreground"
+                          }`}
+                        >
+                          <span className="truncate">{d.name}</span>
+                          <span className="text-[10px] text-muted-foreground shrink-0">
+                            {isSelected ? "Selected" : String(d.kind || "")}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </CfgField>
+          )}
+
+          <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={allowAdd}
+              onChange={(e) => onChange({ ordersListenerAllowAdd: e.target.checked })}
+              className="rounded"
+            />
+            Allow adding new orders &amp; notes
+          </label>
+          <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={allowRemove}
+              onChange={(e) => onChange({ ordersListenerAllowRemove: e.target.checked })}
+              className="rounded"
+            />
+            Allow removing pending items
+          </label>
+          <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={showPending}
+              onChange={(e) => onChange({ ordersListenerShowPending: e.target.checked })}
+              className="rounded"
+            />
+            Show pending &amp; in-progress orders
+          </label>
+          <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={showResults}
+              onChange={(e) => onChange({ ordersListenerShowResults: e.target.checked })}
+              className="rounded"
+            />
+            Show released lab results
+          </label>
+          <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={showCancelled}
+              onChange={(e) => onChange({ ordersListenerShowCancelled: e.target.checked })}
+              className="rounded"
+            />
+            Show cancelled / not-done items
+          </label>
+          <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={liveUpdates}
+              onChange={(e) => onChange({ ordersListenerLiveUpdates: e.target.checked })}
+              className="rounded"
+            />
+            Auto-refresh on live SSE updates
+          </label>
+        </ConfigSection>
+      )}
+    </div>
+  );
+}
+
 // ─── Public props interface ───────────────────────────────────────────────────
 
 export interface MedBlockProps {
@@ -1114,6 +1391,8 @@ export function MedicalBlockItem(props: MedBlockProps) {
       return <LabRecordBlock {...props} />;
     case "product_listener":
       return <ProductListenerBlock {...props} />;
+    case "orders_listener":
+      return <OrdersListenerBlock {...props} />;
     case "symptom_listener":
       return <DiagnosticRecordBlock {...props} />;
     default:

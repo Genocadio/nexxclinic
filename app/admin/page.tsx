@@ -3,7 +3,7 @@
 import FloatingHeader from "@/components/floating-header"
 import { Button } from "@/components/ui/button"
 import { useAuth } from "@/lib/auth-context"
-import { Package, ShieldCheck, Building2, Users, BadgeInfo, FileText, Settings } from "lucide-react"
+import { Package, ShieldCheck, Building2, Users, BadgeInfo, FileText, Settings, FlaskConical } from "lucide-react"
 import { useRouter } from "@/lib/navigation"
 
 
@@ -12,6 +12,7 @@ const adminActions = [
   { label: "Settings", icon: Settings, path: "/admin/settings" },
   { label: "Manage Insurances", icon: ShieldCheck, path: "/admin/insurances" },
   { label: "Manage Products", icon: Package, path: "/admin/products" },
+  { label: "Manage Laboratory", icon: FlaskConical, path: "/admin/lab" },
   { label: "Manage Departments", icon: Building2, path: "/admin/departments" },
   { label: "Manage Users", icon: Users, path: "/admin/users" },
   { label: "Manage Forms", icon: FileText, path: "/admin/formbuilder" },
@@ -56,6 +57,7 @@ export default function AdminDashboardPage() {
                       label === "Settings" ? "Invoice paper sizes, printing & system config" :
                       label === "Manage Insurances" ? "Create, edit, and delete insurances" :
                       label === "Manage Products" ? "Create, edit, and delete products" :
+                      label === "Manage Laboratory" ? "Configure lab departments, specimens, units & exams" :
                       label === "Manage Departments" ? "Organize hospital departments" :
                       label === "Manage Forms" ? "Build and manage clinic forms" :
                       "Manage system users and permissions"}

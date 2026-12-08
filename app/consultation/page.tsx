@@ -9,6 +9,7 @@ import {
 import { useAuth } from "@/lib/auth-context";
 import { hasRole } from "@/lib/role-utils";
 import { StandaloneConsultationView } from "@/components/consultation/standalone-consultation-view";
+import { LabVisitDepartmentView } from "@/components/lab/lab-visit-department-view";
 import Header from "@/components/header";
 import type { FormAction } from "@/lib/form-storage";
 import { useEffect, useRef, useState } from "react";
@@ -52,6 +53,7 @@ export default function ConsultationPage() {
         useVisitDepartmentNotes(visitId || "", activeVisitDepartmentId || null);
 
     const autoConsultedDeptIdRef = useRef<string | null>(null);
+    const [forceStandardView, setForceStandardView] = useState(false);
 
     useEffect(() => {
         if (!visit || !activeDepartment || !doctor?.id) return;
@@ -130,22 +132,36 @@ export default function ConsultationPage() {
         (line) => visitProductToFormAction(line as any),
     );
 
+    const isLaboratoryDepartment =
+        activeDepartment.department?.kind === "LABORATORY" ||
+        /\blab(oratory)?\b/i.test(activeDepartment.department?.name || "");
+
     return (
         <div className="h-screen overflow-hidden bg-background flex flex-col">
             <Header doctor={doctor} />
 
             <div className="flex-1 min-h-0 min-w-0 overflow-y-auto">
-                <StandaloneConsultationView
-                    visit={visit}
-                    visitDepartment={activeDepartment}
-                    patient={visit.patient}
-                    existingProducts={existingProducts}
-                    onVisitRefetch={() => {
-                        void refetch();
-                        void refetchNotes();
-                    }}
-                    onBack={() => router.back()}
-                />
+                {isLaboratoryDepartment && !forceStandardView ? (
+                    <LabVisitDepartmentView
+                        visit={visit}
+                        visitDepartment={activeDepartment}
+                        patient={visit.patient}
+                        onBack={() => router.back()}
+                        onSwitchToStandardView={() => setForceStandardView(true)}
+                    />
+                ) : (
+                    <StandaloneConsultationView
+                        visit={visit}
+                        visitDepartment={activeDepartment}
+                        patient={visit.patient}
+                        existingProducts={existingProducts}
+                        onVisitRefetch={() => {
+                            void refetch();
+                            void refetchNotes();
+                        }}
+                        onBack={() => router.back()}
+                    />
+                )}
             </div>
         </div>
     );

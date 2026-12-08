@@ -27,10 +27,10 @@ export function ReportsSectionDock({
   const activeIndex = items.findIndex((item) => item.id === activeId)
 
   return (
-    <div className="w-full flex items-center justify-center px-12 sm:px-14 md:px-16 max-w-full">
+    <div className="sticky top-0 z-30 w-full flex items-center justify-center px-12 sm:px-14 md:px-16 max-w-full pointer-events-none">
       <div
         onMouseLeave={() => setHoveredItemId(null)}
-        className="inline-flex items-center gap-0.5 sm:gap-1 bg-card/85 backdrop-blur-xl border border-border/70 p-1 rounded-2xl shadow-xs flex-nowrap shrink-0"
+        className="pointer-events-auto inline-flex items-center gap-0.5 sm:gap-1 bg-card/90 backdrop-blur-xl border border-border/70 p-1 rounded-2xl shadow-sm flex-nowrap shrink-0"
       >
         {items.map((item, index) => {
           const isActive = activeId === item.id

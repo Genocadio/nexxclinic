@@ -72,6 +72,7 @@ export const GET_DEPARTMENTS_QUERY = gql`
       data {
         id
         name
+        kind
         nursing
         supportRequests
         requestsProducts
@@ -131,6 +132,7 @@ export const GET_DEPARTMENT_QUERY = gql`
       data {
         id
         name
+        kind
         nursing
         supportRequests
         requestsProducts

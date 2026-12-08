@@ -55,6 +55,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Label } from "@/components/ui/label";
+import { PhoneInputWithCountry } from "@/components/ui/phone-input-with-country";
+import { IntelDatePicker } from "@/components/ui/intel-date-picker";
 import { FieldError } from "@/components/ui/field-error";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { MediaUploader } from "@/components/ui/media-uploader";
@@ -1216,11 +1218,10 @@ export default function ManageUsersPage() {
 
                       <div className="space-y-2">
                         <Label className="text-sm font-semibold">Phone Number</Label>
-                        <Input
+                        <PhoneInputWithCountry
                           value={editPhoneNumber}
-                          onChange={(e) => setEditPhoneNumber(e.target.value)}
-                          placeholder="e.g. +250788000000"
-                          className="rounded-xl"
+                          onChange={setEditPhoneNumber}
+                          aria-label="Phone Number"
                         />
                       </div>
 
@@ -1252,11 +1253,11 @@ export default function ManageUsersPage() {
 
                       <div className="space-y-2">
                         <Label className="text-sm font-semibold">Date of Birth</Label>
-                        <Input
-                          type="date"
+                        <IntelDatePicker
                           value={editDateOfBirth}
-                          onChange={(e) => setEditDateOfBirth(e.target.value)}
-                          className="rounded-xl"
+                          maxYear={new Date().getFullYear()}
+                          onChange={setEditDateOfBirth}
+                          inputClassName="rounded-xl"
                         />
                       </div>
 
@@ -1615,10 +1616,15 @@ export default function ManageUsersPage() {
                     <Label className="text-xs font-semibold text-muted-foreground">
                       Phone Number
                     </Label>
-                    <Input
-                      placeholder="e.g. +250788000000"
-                      {...registerCreate("phoneNumber")}
-                      className={`rounded-xl bg-white dark:bg-slate-950 ${createErrors.phoneNumber ? "border-red-500 focus-visible:ring-red-300" : ""}`}
+                    <PhoneInputWithCountry
+                      value={watchCreate("phoneNumber") || ""}
+                      onChange={(val) =>
+                        setCreateValue("phoneNumber", val, {
+                          shouldDirty: true,
+                          shouldValidate: true,
+                        })
+                      }
+                      aria-label="Phone Number"
                     />
                     <FieldError message={createErrors.phoneNumber?.message} />
                   </div>
@@ -1657,10 +1663,16 @@ export default function ManageUsersPage() {
                     <Label className="text-xs font-semibold text-muted-foreground">
                       Date of Birth *
                     </Label>
-                    <Input
-                      type="date"
-                      {...registerCreate("dateOfBirth")}
-                      className={`rounded-xl bg-white dark:bg-slate-950 ${createErrors.dateOfBirth ? "border-red-500 focus-visible:ring-red-300" : ""}`}
+                    <IntelDatePicker
+                      value={watchCreate("dateOfBirth") || ""}
+                      maxYear={new Date().getFullYear()}
+                      onChange={(val) =>
+                        setCreateValue("dateOfBirth", val, {
+                          shouldDirty: true,
+                          shouldValidate: true,
+                        })
+                      }
+                      inputClassName={`rounded-xl bg-white dark:bg-slate-950 ${createErrors.dateOfBirth ? "border-red-500 focus-within:ring-red-300" : ""}`}
                     />
                     <FieldError message={createErrors.dateOfBirth?.message} />
                   </div>

@@ -267,141 +267,125 @@ export default function FloatingHeader({ doctor }: FloatingHeaderProps) {
                   className="fixed inset-0 z-[95]"
                   onClick={() => setDropdownOpen(false)}
                 />
-                <div className="absolute right-0 mt-2 w-64 bg-card/95 dark:bg-slate-900/95 backdrop-blur-xl border border-border rounded-2xl shadow-2xl z-[100] overflow-hidden isolate animate-in fade-in-0 zoom-in-95 duration-150">
-                  <div className="px-4 py-3 border-b border-border/30">
-                    <p className="text-sm font-semibold text-card-foreground">
+                <div className="absolute right-0 mt-2 w-56 bg-card/95 dark:bg-slate-900/95 backdrop-blur-xl border border-border rounded-2xl shadow-2xl z-[100] overflow-hidden isolate animate-in fade-in-0 zoom-in-95 duration-150">
+                  <div className="px-4 py-3 border-b border-border/30 text-center">
+                    <p className="text-sm font-semibold text-card-foreground truncate">
                       {doctor.firstName} {doctor.lastName}
-                    </p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      {doctor.roles?.join(", ") || ""}
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      router.push("/account")
-                      setDropdownOpen(false)
-                    }}
-                    className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-muted/50 transition-all duration-200 text-left text-foreground cursor-pointer"
-                  >
-                    <UserCog className="w-4 h-4 text-muted-foreground" />
-                    <span className="text-sm font-medium">My Account</span>
-                  </button>
-                  {isClinician && (
+                  {/* Centered Icon-Only Grid */}
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 p-3">
                     <button
                       type="button"
                       onClick={() => {
-                        router.push("/reports")
+                        router.push("/account")
                         setDropdownOpen(false)
                       }}
-                      className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-muted/50 transition-all duration-200 text-left text-foreground cursor-pointer"
+                      title="My Account"
+                      aria-label="My Account"
+                      className="h-10 w-10 rounded-xl border border-border/50 bg-muted/40 hover:bg-muted text-foreground flex items-center justify-center transition-all cursor-pointer"
                     >
-                      <BarChart3 className="w-4 h-4 text-muted-foreground" />
-                      <span className="text-sm font-medium">My Personal Activity</span>
+                      <UserCog className="w-4 h-4" />
                     </button>
-                  )}
 
-                  {/* Audio Alerts: Speaker & Mute Toggle (unmuting plays alert chime) */}
-                  <div className="px-3 py-1.5 border-t border-border/30">
+                    {isClinician && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          router.push("/reports")
+                          setDropdownOpen(false)
+                        }}
+                        title="My Personal Activity"
+                        aria-label="My Personal Activity"
+                        className="h-10 w-10 rounded-xl border border-border/50 bg-muted/40 hover:bg-muted text-foreground flex items-center justify-center transition-all cursor-pointer"
+                      >
+                        <BarChart3 className="w-4 h-4" />
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={handleToggleSound}
                       className={cn(
-                        "w-full flex items-center justify-between py-1.5 px-2.5 rounded-xl text-xs font-medium transition-all border cursor-pointer",
+                        "h-10 w-10 rounded-xl border flex items-center justify-center transition-all cursor-pointer",
                         soundOn
-                          ? "bg-primary/10 border-primary/30 text-foreground hover:bg-primary/15"
-                          : "bg-muted/40 border-border/40 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                          ? "bg-primary/10 border-primary/40 text-primary hover:bg-primary/20"
+                          : "bg-muted/40 border-border/50 text-muted-foreground hover:bg-muted hover:text-foreground"
                       )}
-                      title={soundOn ? "Click to mute audio alerts" : "Click to unmute and play test alert"}
+                      title={soundOn ? "Audio Alerts: Active (click to mute)" : "Audio Alerts: Muted (click to unmute)"}
                       aria-label={soundOn ? "Mute audio alerts" : "Unmute audio alerts"}
                     >
-                      <span className="flex items-center gap-2">
-                        {soundOn ? (
-                          <Volume2 className="w-4 h-4 text-primary shrink-0" />
-                        ) : (
-                          <VolumeX className="w-4 h-4 text-muted-foreground shrink-0" />
-                        )}
-                        <span className="font-semibold text-foreground">Audio Alerts</span>
-                      </span>
-                      <span
-                        className={cn(
-                          "text-[10px] font-semibold px-2 py-0.5 rounded-md font-mono uppercase tracking-wider",
-                          soundOn
-                            ? "bg-primary text-primary-foreground shadow-2xs"
-                            : "bg-muted text-muted-foreground"
-                        )}
-                      >
-                        {soundOn ? "Active" : "Muted"}
-                      </span>
+                      {soundOn ? (
+                        <Volume2 className="w-4 h-4" />
+                      ) : (
+                        <VolumeX className="w-4 h-4" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        logout()
+                        setDropdownOpen(false)
+                      }}
+                      title="Logout"
+                      aria-label="Logout"
+                      className="h-10 w-10 rounded-xl border border-destructive/30 bg-destructive/5 hover:bg-destructive/15 text-destructive flex items-center justify-center transition-all cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
                     </button>
                   </div>
 
-                  {/* Horizontal Theme Switcher */}
-                  <div className="px-3 py-2 border-t border-border/30">
-                    <div className="flex items-center justify-between p-1 bg-muted/60 dark:bg-muted/40 rounded-xl border border-border/40">
+                  {/* Centered Icon-Only Theme Switcher */}
+                  <div className="px-3 py-2 border-t border-border/30 flex justify-center">
+                    <div className="inline-flex items-center justify-center gap-1 p-1 bg-muted/60 dark:bg-muted/40 rounded-xl border border-border/40">
                       <button
                         type="button"
                         onClick={() => setThemePreference("light")}
                         className={cn(
-                          "flex-1 flex items-center justify-center gap-1.5 py-1 px-2 rounded-lg text-xs font-medium transition-all duration-150 cursor-pointer",
+                          "h-8 w-10 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer",
                           preference === "light"
-                            ? "bg-background text-foreground shadow-sm font-semibold"
+                            ? "bg-background text-foreground shadow-sm"
                             : "text-muted-foreground hover:text-foreground"
                         )}
                         title="Light Theme"
                         aria-label="Light Theme"
                       >
-                        <Sun className="w-3.5 h-3.5" />
-                        <span className="text-[12px]">Light</span>
+                        <Sun className="w-4 h-4" />
                       </button>
 
                       <button
                         type="button"
                         onClick={() => setThemePreference("system")}
                         className={cn(
-                          "flex-1 flex items-center justify-center gap-1.5 py-1 px-2 rounded-lg text-xs font-medium transition-all duration-150 cursor-pointer",
+                          "h-8 w-10 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer",
                           preference === "system"
-                            ? "bg-background text-foreground shadow-sm font-semibold"
+                            ? "bg-background text-foreground shadow-sm"
                             : "text-muted-foreground hover:text-foreground"
                         )}
                         title="System Theme"
                         aria-label="System Theme"
                       >
-                        <Monitor className="w-3.5 h-3.5" />
-                        <span className="text-[12px]">System</span>
+                        <Monitor className="w-4 h-4" />
                       </button>
 
                       <button
                         type="button"
                         onClick={() => setThemePreference("dark")}
                         className={cn(
-                          "flex-1 flex items-center justify-center gap-1.5 py-1 px-2 rounded-lg text-xs font-medium transition-all duration-150 cursor-pointer",
+                          "h-8 w-10 flex items-center justify-center rounded-lg transition-all duration-150 cursor-pointer",
                           preference === "dark"
-                            ? "bg-background text-foreground shadow-sm font-semibold"
+                            ? "bg-background text-foreground shadow-sm"
                             : "text-muted-foreground hover:text-foreground"
                         )}
                         title="Dark Theme"
                         aria-label="Dark Theme"
                       >
-                        <Moon className="w-3.5 h-3.5" />
-                        <span className="text-[12px]">Dark</span>
+                        <Moon className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
-
-                  <div className="border-t border-border/30" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      logout()
-                      setDropdownOpen(false)
-                    }}
-                    className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-muted/50 transition-all duration-200 text-left text-foreground cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4 text-destructive" />
-                    <span className="text-sm font-medium text-destructive">Logout</span>
-                  </button>
                 </div>
               </>
             )}

@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { IntelDatePicker } from "@/components/ui/intel-date-picker";
 import type { AnswerBlockProps } from "./types";
 import {
   ChoiceGroup,
@@ -8,6 +9,7 @@ import {
   SignatureCanvas,
 } from "./field-renderers";
 import { DiagnosticAnswerBlock, HypothesisAnswerBlock, LabAnswerBlock, MedFullAnswerBlock, MedMiniAnswerBlock, ProductListenerAnswerBlock, SymptomListenerAnswerBlock } from "./medical-answer-blocks";
+import { OrdersListenerField, serializeOrdersListenerConfig } from "@/components/consultation/orders-listener-field";
 import { isBlockViolating, getBlockErrorMessage, shouldRenderBlock, replacePlaceholders } from "./utils";
 import { FileUploadAnswerBlock, type UploadedAnswerFile } from "./file-upload-block";
 import { getMediaUrl } from "@/lib/media-url";
@@ -179,11 +181,10 @@ export function AnswerBlock({
           error={errorMessage}
         >
           {edit ? (
-            <input
-              type="date"
-              className={`${inputBase} w-44`}
+            <IntelDatePicker
+              className="w-44"
               value={(val as string) ?? ""}
-              onChange={(e) => onAnswerChange(block.id, e.target.value)}
+              onChange={(date) => onAnswerChange(block.id, date)}
             />
           ) : (
             <div className={`${inputBase} w-44`}>{(val as string) || "—"}</div>
@@ -365,6 +366,27 @@ export function AnswerBlock({
           handlers={blockHandlers}
         />
       );
+    case "orders_listener": {
+      const cfgTokens = serializeOrdersListenerConfig({
+        scope: block.ordersListenerScope || "all",
+        departmentIds: block.ordersListenerDepartmentIds || [],
+        allowAdd: block.ordersListenerAllowAdd !== false,
+        allowRemove: block.ordersListenerAllowRemove !== false,
+        showPending: block.ordersListenerShowPending !== false,
+        showResults: block.ordersListenerShowResults !== false,
+        showCancelled: block.ordersListenerShowCancelled !== false,
+        liveUpdates: block.ordersListenerLiveUpdates !== false,
+      }).split("\n");
+      return (
+        <OrdersListenerField
+          visitId={blockHandlers?.visitId}
+          visitDepartmentId={blockHandlers?.visitDepartmentId}
+          readOnly={!edit || Boolean(blockHandlers?.productsLocked)}
+          options={cfgTokens}
+          label={block.label}
+        />
+      );
+    }
     case "symptom_listener":
       return (
         <SymptomListenerAnswerBlock

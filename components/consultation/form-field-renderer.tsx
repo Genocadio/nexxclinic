@@ -3,6 +3,7 @@
 
 import { cn } from "@/lib/utils"
 import { Input } from "@/components/ui/input"
+import { IntelDatePicker } from "@/components/ui/intel-date-picker"
 import { MedicationFrequencyInput } from "@/components/ui/medication-frequency-input"
 import { Textarea } from "@/components/ui/textarea"
 import { Button } from "@/components/ui/button"
@@ -10,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Checkbox } from "@/components/ui/checkbox"
 import { Plus, Trash2 } from "lucide-react"
 import FormActionsDisplay from "@/components/form-actions-display"
+import { OrdersListenerField } from "@/components/consultation/orders-listener-field"
 import { ProductLockedTooltip } from "@/components/consultation/product-locked-tooltip"
 import type { FormAction, FormField } from "@/lib/form-storage"
 import { useAddDiagnosisToVisitDepartment, useAddMedicationToVisitDepartment } from "@/hooks/visits"
@@ -342,6 +344,10 @@ export function FormFieldRenderer({
       )
     }
 
+    if (field.type === 'ordersListener') {
+      return <OrdersListenerField visitId={visitId} options={field.options} label={field.label} />
+    }
+
     return renderReadOnlyValue(currentValue)
   }
 
@@ -355,7 +361,7 @@ export function FormFieldRenderer({
     return <Input className={contrastInputClass} type="number" value={currentValue || ''} placeholder={field.placeholder || ''} onChange={(e) => setFormAnswers((prev) => ({ ...prev, [field.id]: e.target.value }))} />
   }
   if (field.type === 'date') {
-    return <Input className={contrastInputClass} type="date" value={currentValue || ''} onChange={(e) => setFormAnswers((prev) => ({ ...prev, [field.id]: e.target.value }))} />
+    return <IntelDatePicker inputClassName={contrastInputClass} value={currentValue || ''} onChange={(val) => setFormAnswers((prev) => ({ ...prev, [field.id]: val }))} />
   }
   if (field.type === 'textarea') {
     return <Textarea className={contrastInputClass} rows={3} value={currentValue || ''} placeholder={field.placeholder || ''} onChange={(e) => setFormAnswers((prev) => ({ ...prev, [field.id]: e.target.value }))} />
@@ -898,6 +904,10 @@ export function FormFieldRenderer({
         )}
       </div>
     )
+  }
+
+  if (field.type === 'ordersListener') {
+    return <OrdersListenerField visitId={visitId} options={field.options} label={field.label} />
   }
 
   return <Input className={contrastInputClass} value={currentValue || ''} placeholder={field.placeholder || ''} onChange={(e) => setFormAnswers((prev) => ({ ...prev, [field.id]: e.target.value }))} />

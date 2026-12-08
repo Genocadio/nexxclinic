@@ -24,6 +24,7 @@ export type BlockType =
   | "medication_mini"
   | "lab_record"
   | "product_listener"
+  | "orders_listener"
   | "symptom_listener"
   | "layout"
   | "media_embed"
@@ -75,6 +76,22 @@ export interface FormBlock {
   labRows?: LabRow[];
   /** Product listener — center the Add button */
   productListenerCenter?: boolean;
+  /** Orders listener — department scope ("all" | "single" | "selected") */
+  ordersListenerScope?: "all" | "single" | "selected";
+  /** Orders listener — selected department IDs (for "single" or "selected") */
+  ordersListenerDepartmentIds?: string[];
+  /** Orders listener — allow adding new orders */
+  ordersListenerAllowAdd?: boolean;
+  /** Orders listener — allow removing pending orders */
+  ordersListenerAllowRemove?: boolean;
+  /** Orders listener — show pending/in-progress orders */
+  ordersListenerShowPending?: boolean;
+  /** Orders listener — show released lab results */
+  ordersListenerShowResults?: boolean;
+  /** Orders listener — show cancelled/not-done items */
+  ordersListenerShowCancelled?: boolean;
+  /** Orders listener — auto-refresh on live SSE updates */
+  ordersListenerLiveUpdates?: boolean;
   /** Optional condition that controls whether this block is shown at fill-time */
   conditionalRendering?: BlockConditional;
 
@@ -464,6 +481,20 @@ export function fbMakeBlock(type: BlockType): FormBlock {
         type,
         label: "Add Product / Procedure",
         productListenerCenter: false,
+      };
+    case "orders_listener":
+      return {
+        id,
+        type,
+        label: "Orders & Lab Results",
+        ordersListenerScope: "all",
+        ordersListenerDepartmentIds: [],
+        ordersListenerAllowAdd: true,
+        ordersListenerAllowRemove: true,
+        ordersListenerShowPending: true,
+        ordersListenerShowResults: true,
+        ordersListenerShowCancelled: true,
+        ordersListenerLiveUpdates: true,
       };
     case "symptom_listener":
       return {

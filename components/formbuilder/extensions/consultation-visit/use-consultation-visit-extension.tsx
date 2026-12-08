@@ -537,6 +537,13 @@ export function useConsultationVisitExtension(
             visitDepartmentId,
             linkedInsurances,
           };
+        case "orders_listener":
+          return {
+            visitId,
+            departmentId,
+            visitDepartmentId,
+            productsLocked,
+          };
         case "diagnostic_record":
         case "hypothesis_record":
           return {

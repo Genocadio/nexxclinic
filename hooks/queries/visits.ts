@@ -971,7 +971,16 @@ export const VISIT_DEPARTMENT_NOTES_QUERY = gql`
           firstName
           lastName
         }
+        targetUsers {
+          id
+          firstName
+          lastName
+        }
         noteType
+        requiresAck
+        referenceType
+        referenceId
+        referenceLabel
         viewed
         createdAt
       }

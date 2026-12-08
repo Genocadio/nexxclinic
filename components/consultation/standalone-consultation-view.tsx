@@ -1,6 +1,7 @@
 "use client";
 
 import { useAuth } from "@/lib/auth-context";
+import { gql, useQuery } from "@apollo/client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormRendererHandle } from "@/components/formbuilder/form-renderer";
 import { useRouter } from "@/lib/navigation";
@@ -23,6 +24,7 @@ import {
   History as HistoryIcon,
   ChevronDown,
   Shield,
+  X,
 } from "lucide-react";
 import { toast } from "react-toastify";
 import { useVisitLiveness, isViewerBilling } from "@/hooks/use-visit-liveness";
@@ -31,7 +33,34 @@ import {
   playBillingNotificationSound,
 } from "@/lib/sound-notifications";
 import { useConfirmVisitDepartmentProduct } from "@/hooks/billing/hooks";
+import { useRemoveLabExamProducts } from "@/hooks/visits/department-mutations";
 import type { Patient, Visit, VisitDepartment } from "@/lib/api-types";
+import {
+  type LabExamination,
+  type LabOrder,
+  deleteLabOrderItem,
+  createLabOrder,
+  listExaminations,
+  listLabOrdersByVisit,
+  listLabReportsByEncounter,
+  fetchLabReportPdfBlobUrl,
+} from "@/lib/medlab-client";
+
+const GET_LAB_LINKED_PRODUCTS_QUERY = gql`
+  query GetLabLinkedProductsForConsultation($input: SearchProductsInput) {
+    products(input: $input) {
+      data {
+        id
+        name
+        code
+        type
+        clinicPrice
+        privateRhicPrice
+      }
+    }
+  }
+`;
+import { openInvoiceViewer } from "@/lib/invoice-viewer";
 import type { FormAction } from "@/lib/form-storage";
 import type { SavedForm } from "@/lib/formbuilder-storage";
 import { formatRWF, cn } from "@/lib/utils";
@@ -48,6 +77,8 @@ import { useHoverPin } from "@/hooks/use-hover-pin";
 import { PatientIdentificationDropdownContent } from "@/components/consultation/consultation-top-dropdowns";
 import { ConsultationPatientHeaderStrip } from "@/components/consultation/consultation-patient-header-strip";
 import { ConsultationVitalsTicker } from "@/components/consultation/consultation-vitals-ticker";
+import { ClinicalFlagsBar } from "@/components/clinical/clinical-flags-bar";
+import { useClinicalFlags, extractMedLabContextFromFlags } from "@/hooks/clinical-flags/hooks";
 import { isNoteUnreadForUser } from "@/lib/note-utils";
 import {
   ConsultationLiveToasts,
@@ -90,7 +121,11 @@ import {
   useMarkVisitDepartmentNotesViewed,
   useVisitDepartmentNotes,
 } from "@/hooks/visits";
-import { useUpdateVisitDepartmentStatus } from "@/hooks/visits/department-mutations";
+import {
+  useUpdateVisitDepartmentStatus,
+  useUpdateProductQuantity,
+  useRemoveActionFromVisitDepartment,
+} from "@/hooks/visits/department-mutations";
 import {
   useConsultationFormLoader,
   useSaveVisitStandaloneAnswer,
@@ -356,6 +391,40 @@ export function StandaloneConsultationView({
         setLiveDepartmentStatus(null);
         setLiveBilled(false);
         onVisitRefetch?.();
+      } else if (detail.type === "LAB_RESULTS_RELEASED") {
+        const orderNumber =
+          typeof detail.metadata?.orderNumber === "string" ? detail.metadata.orderNumber : "";
+        const hasCritical = Boolean(detail.metadata?.hasCriticalFindings);
+        const isAmendment = Boolean(detail.metadata?.isAmendment);
+        addLiveToast({
+          id: `lab-results-${detail.metadata?.orderId || detail.eventId || Date.now()}`,
+          variant: hasCritical ? "warning" : "success",
+          title: isAmendment
+            ? "Amended Lab Results"
+            : hasCritical
+              ? "Critical Lab Results"
+              : "Lab Results Released",
+          message: orderNumber
+            ? `Order ${orderNumber} results are ready. Click to view.`
+            : "Lab results are ready. Click to view.",
+          onClick: () => {
+            void refreshLabCatalogueAndOrders();
+            onVisitRefetch?.();
+            window.dispatchEvent(
+              new CustomEvent("focus-lab-orders-section", {
+                detail: {
+                  visitId: visit.id,
+                  orderId: detail.metadata?.orderId,
+                },
+              }),
+            );
+            if (!hasOrdersListenerBlock && requestProductsEnabled) {
+              setRequestProductsOpen(true);
+            }
+          },
+        });
+        void refreshLabCatalogueAndOrders();
+        onVisitRefetch?.();
       }
     },
   });
@@ -439,13 +508,16 @@ export function StandaloneConsultationView({
   const { saveVisitAnswer } = useSaveVisitStandaloneAnswer();
   const { addChildVisitDepartment } = useAddChildVisitDepartment();
   const { addProduct } = useAddProductToVisitDepartment();
+  const { updateQuantity: updateChildProductQuantity } = useUpdateProductQuantity();
+  const { removeAction: removeChildDepartmentProduct } = useRemoveActionFromVisitDepartment();
+  const [updatingChildProductId, setUpdatingChildProductId] = useState<string | null>(null);
   const { confirmVisitDepartmentProduct } = useConfirmVisitDepartmentProduct();
   const [confirmingChildProductId, setConfirmingChildProductId] = useState<string | null>(null);
   const { addVisitDepartmentNote } = useAddVisitDepartmentNote();
   const { addVisitVitalSigns } = useAddVisitVitalSigns();
   const { markNotesViewed } = useMarkVisitDepartmentNotesViewed();
   const { notes: departmentNotes, refetch: refetchNotes } =
-    useVisitDepartmentNotes(visit.id, firstVisitDepartmentId || null);
+    useVisitDepartmentNotes(visit.id, null);
   refetchNotesRef.current = refetchNotes;
   const userRoles = doctor?.roles || [];
   const currentUserId = doctor?.id;
@@ -564,6 +636,21 @@ export function StandaloneConsultationView({
   ]);
 
   const [rendererForm, setRendererForm] = useState<SavedForm | null>(null);
+  const hasOrdersListenerBlock = useMemo(() => {
+    const checkBlocks = (blocks?: SavedForm["blocks"]): boolean => {
+      if (!blocks || blocks.length === 0) return false;
+      for (const b of blocks) {
+        if ((b.type as string) === "orders_listener") return true;
+        if (b.layoutColumns) {
+          for (const col of b.layoutColumns) {
+            if (checkBlocks(col.blocks)) return true;
+          }
+        }
+      }
+      return false;
+    };
+    return checkBlocks(rendererForm?.blocks);
+  }, [rendererForm]);
   const [formVersionId, setFormVersionId] = useState<string | null>(null);
   const [initialAnswers, setInitialAnswers] = useState<FormAnswers>({});
   const [answers, setAnswers] = useState<FormAnswers>({});
@@ -614,6 +701,9 @@ export function StandaloneConsultationView({
   >(null);
   const [selectedRequestDepartmentId, setSelectedRequestDepartmentId] =
     useState<string | null>(null);
+  const [labIsPregnant, setLabIsPregnant] = useState(false);
+  const [labGestationalWeeks, setLabGestationalWeeks] = useState("");
+  const [labFasting, setLabFasting] = useState(false);
   const [productSearchQuery, setProductSearchQuery] = useState("");
   const [debouncedProductSearchQuery, setDebouncedProductSearchQuery] =
     useState("");
@@ -661,6 +751,15 @@ export function StandaloneConsultationView({
   const [requestErrorMessage, setRequestErrorMessage] = useState<string | null>(
     null,
   );
+  const [labExaminations, setLabExaminations] = useState<LabExamination[]>([]);
+  const [labExamsLoading, setLabExamsLoading] = useState(false);
+  const [visitLabOrders, setVisitLabOrders] = useState<LabOrder[]>([]);
+  const { removeLabExamProducts } = useRemoveLabExamProducts();
+  const [removingOrderItemId, setRemovingOrderItemId] = useState<string | null>(null);
+  const [pendingLabExams, setPendingLabExams] = useState<LabExamination[]>([]);
+  const [labExamSearchQuery, setLabExamSearchQuery] = useState("");
+  const [labExamSearchFocused, setLabExamSearchFocused] = useState(false);
+  const [labClinicalNotes, setLabClinicalNotes] = useState("");
   const patientHoverPin = useHoverPin({ graceMs: 180 });
   const vitalsHoverPin = useHoverPin({ graceMs: 180 });
 
@@ -788,6 +887,132 @@ export function StandaloneConsultationView({
       ) || null
     : null;
 
+  const isSelectedDeptLab = Boolean(
+    selectedRequestDepartment &&
+      (selectedRequestDepartment.kind === "LABORATORY" ||
+        /lab|investigat/i.test(selectedRequestDepartment.name || "")),
+  );
+
+  const hasLabChildDept = childInvestigationDepartments.some(
+    (d) => d.department?.kind === "LABORATORY" || /lab/i.test(d.department?.name || ""),
+  );
+
+  const { flags: activeClinicalFlags } = useClinicalFlags(
+    patient?.id ? String(patient.id) : null,
+    visit?.id ? String(visit.id) : null,
+    false,
+  );
+
+  // Auto-prefill Lab clinical context (Pregnancy, Gestational Weeks, Fasting) from global Clinical Flags
+  useEffect(() => {
+    if (!requestProductsOpen || activeClinicalFlags.length === 0) return;
+    const ctx = extractMedLabContextFromFlags(activeClinicalFlags);
+    if (ctx.isPregnant) {
+      setLabIsPregnant(true);
+      if (ctx.gestationalWeeks != null && !labGestationalWeeks) {
+        setLabGestationalWeeks(String(ctx.gestationalWeeks));
+      }
+    }
+    if (ctx.fasting) {
+      setLabFasting(true);
+    }
+  }, [requestProductsOpen, activeClinicalFlags]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const { data: labLinkedProductsData } = useQuery(GET_LAB_LINKED_PRODUCTS_QUERY, {
+    variables: { input: { page: 0, size: 500 } },
+    skip: !requestProductsOpen && !hasLabChildDept,
+    fetchPolicy: "cache-first",
+  });
+
+  const labProductById = useMemo(() => {
+    const map = new Map<
+      string,
+      { id: string; name: string; code?: string | null; type?: string | null; clinicPrice?: number | null; privateRhicPrice?: number | null }
+    >();
+    const list = (labLinkedProductsData?.products?.data || []) as Array<{
+      id: string;
+      name: string;
+      code?: string | null;
+      type?: string | null;
+      clinicPrice?: number | null;
+      privateRhicPrice?: number | null;
+    }>;
+    for (const p of list) {
+      map.set(String(p.id).toLowerCase(), p);
+    }
+    return map;
+  }, [labLinkedProductsData]);
+
+  const refreshLabCatalogueAndOrders = useCallback(async () => {
+    if (!visit.id) return;
+    setLabExamsLoading(true);
+    try {
+      const [examsRes, ordersRes] = await Promise.all([
+        listExaminations().catch(() => ({ data: [] as LabExamination[] })),
+        listLabOrdersByVisit(String(visit.id)).catch(() => ({ data: [] as LabOrder[] })),
+      ]);
+      setLabExaminations(examsRes.data || []);
+      setVisitLabOrders(ordersRes.data || []);
+    } finally {
+      setLabExamsLoading(false);
+    }
+  }, [visit.id]);
+
+  useEffect(() => {
+    if (requestProductsOpen || hasLabChildDept) {
+      void refreshLabCatalogueAndOrders();
+    }
+  }, [requestProductsOpen, hasLabChildDept, refreshLabCatalogueAndOrders]);
+
+  useEffect(() => {
+    if (!visit.id) return;
+    const handleLabSse = (e: Event) => {
+      const detail = (e as CustomEvent<{ type?: string; visitId?: string }>).detail;
+      if (!detail || detail.visitId !== String(visit.id)) return;
+      if (detail.type === "LAB_RESULTS_RELEASED" || detail.type === "VISIT_DEPARTMENT_STATE_CHANGED") {
+        void refreshLabCatalogueAndOrders();
+      }
+    };
+    window.addEventListener("clinic-sse-event", handleLabSse);
+    return () => window.removeEventListener("clinic-sse-event", handleLabSse);
+  }, [visit.id, refreshLabCatalogueAndOrders]);
+
+  const getExamLinkedProducts = useCallback(
+    (exam: LabExamination) => {
+      const ids =
+        exam.linkedProductIds && exam.linkedProductIds.length > 0
+          ? exam.linkedProductIds
+          : exam.externalProductId
+            ? [exam.externalProductId]
+            : [];
+      return ids.map((pid) => ({
+        id: String(pid),
+        product: labProductById.get(String(pid).toLowerCase()) || null,
+      }));
+    },
+    [labProductById],
+  );
+
+  const filteredLabExaminations = useMemo(() => {
+    const q = labExamSearchQuery.trim().toLowerCase();
+    if (!q) return labExaminations.slice(0, 15);
+    return labExaminations
+      .filter((exam) => {
+        if (exam.name.toLowerCase().includes(q)) return true;
+        if (exam.code.toLowerCase().includes(q)) return true;
+        if (exam.loincCode && exam.loincCode.toLowerCase().includes(q)) return true;
+        const linked = getExamLinkedProducts(exam);
+        return linked.some((lp) => lp.product?.name.toLowerCase().includes(q));
+      })
+      .slice(0, 15);
+  }, [labExaminations, labExamSearchQuery, getExamLinkedProducts]);
+
+  const examNameById = useMemo(() => {
+    const map = new Map<string, LabExamination>();
+    for (const e of labExaminations) map.set(e.id, e);
+    return map;
+  }, [labExaminations]);
+
   const {
     products: requestProducts = [],
     loading: requestProductsLoading,
@@ -806,6 +1031,39 @@ export function StandaloneConsultationView({
         !requestedDepartmentIds.has(String(dept.id)),
     );
   }, [supportDepartments, childInvestigationDepartments, catalogDepartmentId]);
+
+  // Skip the empty "Current request" step when no service requests exist yet:
+  // open directly into service selection & preselect the first available service (preferring Laboratory).
+  useEffect(() => {
+    if (
+      !requestProductsOpen ||
+      productsLocked ||
+      !requestProductsEnabled ||
+      childInvestigationDepartments.length > 0
+    ) {
+      return;
+    }
+    if (requestComposerMode === null) {
+      setRequestComposerMode("other-service");
+    }
+    if (!selectedRequestDepartmentId && availableSupportDepartmentsForNewRequest.length > 0) {
+      const preferred =
+        availableSupportDepartmentsForNewRequest.find(
+          (d) => d.kind === "LABORATORY" || /lab/i.test(d.name || ""),
+        ) || availableSupportDepartmentsForNewRequest[0];
+      if (preferred) {
+        setSelectedRequestDepartmentId(String(preferred.id));
+      }
+    }
+  }, [
+    requestProductsOpen,
+    productsLocked,
+    requestProductsEnabled,
+    childInvestigationDepartments.length,
+    requestComposerMode,
+    selectedRequestDepartmentId,
+    availableSupportDepartmentsForNewRequest,
+  ]);
 
   const canRequestFromOtherService = !productsLocked;
   const isAppendingToExistingChild =
@@ -1285,7 +1543,14 @@ export function StandaloneConsultationView({
     setProductSearchQuery("");
     setDebouncedProductSearchQuery("");
     setPendingRequestProducts([]);
+    setPendingLabExams([]);
+    setLabExamSearchQuery("");
+    setLabExamSearchFocused(false);
+    setLabClinicalNotes("");
     setRequestErrorMessage(null);
+    setLabIsPregnant(false);
+    setLabGestationalWeeks("");
+    setLabFasting(false);
   };
 
   const handleContinueExistingChildRequest = (childDept: VisitDepartment) => {
@@ -1348,7 +1613,9 @@ export function StandaloneConsultationView({
   };
 
   const handleSubmitInvestigations = async () => {
-    if (!selectedRequestDepartmentId || pendingRequestProducts.length === 0)
+    const hasLabPayload = isSelectedDeptLab && (pendingLabExams.length > 0 || labClinicalNotes.trim().length > 0);
+    const hasProductPayload = !isSelectedDeptLab && pendingRequestProducts.length > 0;
+    if (!selectedRequestDepartmentId || (!hasLabPayload && !hasProductPayload))
       return;
 
     setIsSubmittingInvestigations(true);
@@ -1356,45 +1623,151 @@ export function StandaloneConsultationView({
 
     try {
       let targetVisitDepartmentId = targetExistingChildVisitDepartmentId;
+      if (!targetVisitDepartmentId && isSelectedDeptLab) {
+        const existingLabChild = childInvestigationDepartments.find(
+          (d) =>
+            String(d.department?.id || "") === String(selectedRequestDepartmentId) &&
+            String(d.status || "").toUpperCase() !== "CANCELLED",
+        );
+        if (existingLabChild?.id) {
+          targetVisitDepartmentId = String(existingLabChild.id);
+        }
+      }
+      let productsAddedDuringCreate = false;
+
+      // Prepare linked billing products (for Lab — tagged with LAB_EXAM provenance) or explicit products (for non-Lab)
+      const linkedProductToExam = new Map<string, string>();
+      if (isSelectedDeptLab) {
+        for (const exam of pendingLabExams) {
+          for (const lp of getExamLinkedProducts(exam)) {
+            if (!linkedProductToExam.has(lp.id)) {
+              linkedProductToExam.set(lp.id, exam.id);
+            }
+          }
+        }
+      }
 
       if (!targetVisitDepartmentId) {
+        const initialProducts = isSelectedDeptLab
+          ? Array.from(linkedProductToExam.entries()).map(([pid, examId]) => ({
+              productId: pid,
+              quantity: 1,
+              source: "LAB_EXAM" as const,
+              labExaminationId: examId,
+            }))
+          : pendingRequestProducts.map((p) => ({
+              productId: p.id,
+              quantity: p.quantity,
+              source: "USER" as const,
+            }));
+        for (const item of initialProducts) {
+          selfSubmittedProductIdsRef.current.add(item.productId);
+        }
         const created = await addChildVisitDepartment({
           parentVisitDepartmentId: firstVisitDepartmentId,
           departmentId: selectedRequestDepartmentId,
-          products: [],
+          products: initialProducts,
           processorId: doctor?.id,
         });
-        targetVisitDepartmentId = String(created?.data?.id || "");
+        if (created?.status !== "SUCCESS" || !created?.data?.id) {
+          throw new Error(created?.message || created?.messages?.[0]?.text || "Could not create request department");
+        }
+        targetVisitDepartmentId = String(created.data.id);
+        productsAddedDuringCreate = true;
       }
 
       if (!targetVisitDepartmentId) {
         throw new Error("Could not create request department");
       }
 
-      for (const product of pendingRequestProducts) {
-        selfSubmittedProductIdsRef.current.add(product.id);
-        await addProduct(
-          visit.id,
-          targetVisitDepartmentId,
-          product.id,
-          product.quantity,
-          doctor?.id,
-        );
-      }
+      if (isSelectedDeptLab) {
+        // 1. Attach linked billing products if appending to an existing child department
+        if (!productsAddedDuringCreate) {
+          for (const [productId, examId] of linkedProductToExam.entries()) {
+            selfSubmittedProductIdsRef.current.add(productId);
+            await addProduct(
+              visit.id,
+              targetVisitDepartmentId,
+              productId,
+              1,
+              doctor?.id,
+              { source: "LAB_EXAM", labExaminationId: examId },
+            );
+          }
+        }
 
-      const count = pendingRequestProducts.length;
-      const firstProd = pendingRequestProducts[0];
-      const targetDept = supportDepartments.find(
-        (d) => d.id === selectedRequestDepartmentId,
-      );
-      const isLab = /lab|investigat/i.test(targetDept?.name || "");
-      if (isLab) {
-        toast.success(
-          count === 1
-            ? `${firstProd?.name || "Investigation"} ordered`
-            : `${count} investigations ordered`,
-        );
+        // 2. Save optional clinical notes on the child Lab VisitDepartment
+        const trimmedNotes = labClinicalNotes.trim();
+        if (trimmedNotes) {
+          await addVisitDepartmentNote(
+            targetVisitDepartmentId,
+            trimmedNotes,
+            "CONSULTATION",
+          ).catch(() => {});
+        }
+
+        // 3. Create MedLab order directly by examinationId (works even if exam has no billing product linked)
+        if (pendingLabExams.length > 0 && visit.patient?.id) {
+          const parsedWeeks = labGestationalWeeks.trim()
+            ? Number.parseInt(labGestationalWeeks.trim(), 10)
+            : null;
+          const dob = visit.patient.dateOfBirth
+            ? String(visit.patient.dateOfBirth).slice(0, 10)
+            : "1990-01-01";
+          const flagCtx = extractMedLabContextFromFlags(activeClinicalFlags);
+          await createLabOrder({
+            patientId: String(visit.patient.id),
+            visitId: String(visit.id),
+            encounterId: targetVisitDepartmentId,
+            priority: flagCtx.priority,
+            clinicalInformation: trimmedNotes || undefined,
+            idempotencyKey: `nexx-${targetVisitDepartmentId}-${Date.now()}`,
+            patientContextSnapshot: {
+              date_of_birth: dob,
+              sex: String(visit.patient.gender || "OTHER").toUpperCase(),
+              is_pregnant: labIsPregnant,
+              gestational_weeks:
+                labIsPregnant && Number.isFinite(parsedWeeks) ? parsedWeeks : null,
+              fasting: labFasting,
+              encounter_type: String(visitDepartment?.encounterType || "OUTPATIENT"),
+            },
+            items: pendingLabExams.map((exam) => {
+              const linked = getExamLinkedProducts(exam);
+              return {
+                examinationId: exam.id,
+                externalProductId: linked[0]?.id,
+                billingStatus: linked.length > 0 ? "PENDING_BILLING" : "WAIVED",
+              };
+            }),
+          });
+        }
+
+        await refreshLabCatalogueAndOrders();
+        if (pendingLabExams.length > 0) {
+          toast.success(
+            pendingLabExams.length === 1
+              ? `${pendingLabExams[0].name} ordered`
+              : `${pendingLabExams.length} lab examinations ordered`,
+          );
+        } else {
+          toast.success("Lab request note sent");
+        }
       } else {
+        if (!productsAddedDuringCreate) {
+          for (const product of pendingRequestProducts) {
+            selfSubmittedProductIdsRef.current.add(product.id);
+            await addProduct(
+              visit.id,
+              targetVisitDepartmentId,
+              product.id,
+              product.quantity,
+              doctor?.id,
+            );
+          }
+        }
+
+        const count = pendingRequestProducts.length;
+        const firstProd = pendingRequestProducts[0];
         toast.success(
           count === 1
             ? `${firstProd?.name || "Product"} added`
@@ -1406,7 +1779,7 @@ export function StandaloneConsultationView({
       onVisitRefetch?.();
     } catch (err: unknown) {
       setRequestErrorMessage(
-        err instanceof Error ? err.message : "Failed to submit investigations",
+        err instanceof Error ? err.message : "Failed to submit request",
       );
     } finally {
       setIsSubmittingInvestigations(false);
@@ -1457,6 +1830,7 @@ export function StandaloneConsultationView({
         visitInsurances={visitInsurances}
         departmentName={visitDepartment?.department?.name}
         visitId={visit?.id}
+        showClinicalFlags
         historyOpen={patientHistoryOpen}
         onToggleHistory={() => setPatientHistoryOpen((prev) => !prev)}
         actions={
@@ -1468,7 +1842,7 @@ export function StandaloneConsultationView({
               patientAge={patientAge}
               hoverPin={vitalsHoverPin}
             />
-            {requestProductsEnabled && (
+            {requestProductsEnabled && !hasOrdersListenerBlock && (
               <button
                 type="button"
                 onClick={() => setRequestProductsOpen(true)}
@@ -1491,18 +1865,27 @@ export function StandaloneConsultationView({
           </>
         }
         notes={departmentNotes}
-        noteTypes={["BILLING", "FORMS", "CONSULTATION", "ADMIN", "PUBLIC"]}
+        noteTypes={["CONSULTATION", "BILLING", "ADMIN", "PUBLIC", "CORRECTION"]}
         unreadNotesCount={unreadNotesCount}
         notesTitle="Consultation Notes"
         firstVisitDepartmentId={firstVisitDepartmentId}
+        noteDepartments={(visit?.departments || [])
+          .flatMap((d: any) => [d, ...(d.childVisitDepartments || [])])
+          .filter(
+            (d: any) =>
+              Boolean(d?.id) &&
+              String(d?.status || "").toUpperCase() !== "CANCELLED",
+          )}
         isTerminalVisit={isTerminalVisit}
-        onAddNote={async (noteType, content) => {
-          if (!firstVisitDepartmentId)
+        onAddNote={async (noteType, content, targetVisitDepartmentId, options) => {
+          const deptIdToUse = targetVisitDepartmentId || firstVisitDepartmentId;
+          if (!deptIdToUse)
             throw new Error("No department selected for consultation note");
           const result = await addVisitDepartmentNote(
-            firstVisitDepartmentId,
+            deptIdToUse,
             content,
             noteType,
+            options,
           );
           if (result?.status !== "SUCCESS") {
             throw new Error(result?.message || "Failed to add note");
@@ -1698,7 +2081,7 @@ export function StandaloneConsultationView({
           </SheetHeader>
 
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
-            {showCurrentRequestSection && (
+            {showCurrentRequestSection && (childInvestigationDepartments.length > 0 || productsLocked) && (
               <div className="rounded-xl border border-border bg-card p-4">
                 <div className="text-sm font-semibold">Current request</div>
                 {childInvestigationDepartments.length > 0 ? (
@@ -1720,66 +2103,307 @@ export function StandaloneConsultationView({
                             <div className="font-medium text-sm">
                               {childDept.department?.name || "Service"}
                             </div>
-                            <span className="text-xs text-muted-foreground">
-                              {childDept.status}
-                            </span>
+                            <div className="flex items-center gap-2">
+                              {(childDept.department?.kind === "LABORATORY" ||
+                                /lab/i.test(childDept.department?.name || "")) && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-6 px-2 text-[11px]"
+                                  onClick={async () => {
+                                    try {
+                                      const res = await listLabReportsByEncounter(String(childDept.id));
+                                      const latest = res.data?.[0];
+                                      if (!latest?.latestVersion?.id) {
+                                        toast.info("No laboratory report has been issued for this request yet.");
+                                        return;
+                                      }
+                                      const blobUrl = await fetchLabReportPdfBlobUrl(latest.latestVersion.id);
+                                      openInvoiceViewer(blobUrl, `${latest.report.reportNumber}.pdf`);
+                                    } catch (err) {
+                                      toast.error(
+                                        err instanceof Error ? err.message : "Could not load laboratory report",
+                                      );
+                                    }
+                                  }}
+                                >
+                                  View Lab Report
+                                </Button>
+                              )}
+                              <span className="text-xs text-muted-foreground">
+                                {childDept.status}
+                              </span>
+                            </div>
                           </div>
-                          {(childDept.products || []).length > 0 ? (
-                            <ul className="mt-2 space-y-1.5 text-xs text-muted-foreground">
-                              {(childDept.products || []).map((line) => {
-                                const isPendingConfirm =
-                                  line.billingConfirmationStatus === "PENDING_OPERATOR_CONFIRMATION";
-                                const isConfirmingThis = confirmingChildProductId === line.id;
-                                return (
-                                  <li key={line.id} className="flex items-center justify-between gap-2 py-0.5">
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                      <span className="font-medium text-foreground">
-                                        {line.product?.name || "Product"}
-                                      </span>
-                                      <span className="text-muted-foreground">× {line.quantity}</span>
-                                      {isPendingConfirm && (
-                                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                                          Added in Billing
-                                        </span>
-                                      )}
-                                    </div>
-                                    {isPendingConfirm && (
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        disabled={isConfirmingThis || isFinalised || isBilled}
-                                        className="h-6 px-2 text-[12px] font-medium text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 border-emerald-300 dark:border-emerald-800 shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                                        onClick={async () => {
-                                          try {
-                                            setConfirmingChildProductId(line.id);
-                                            await confirmVisitDepartmentProduct(line.id);
-                                            toast.success("Product accepted");
-                                            onVisitRefetch?.();
-                                          } catch (err: any) {
-                                            toast.error(err?.message || "Failed to confirm product");
-                                          } finally {
-                                            setConfirmingChildProductId(null);
-                                          }
-                                        }}
-                                      >
-                                        {isConfirmingThis ? (
-                                          <Loader2 className="h-3 w-3 animate-spin mr-1" />
-                                        ) : (
-                                          <Check className="h-3 w-3 mr-1 text-emerald-600" />
-                                        )}
-                                        Accept
-                                      </Button>
-                                    )}
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          ) : (
-                            <p className="mt-2 text-xs text-muted-foreground">
-                              No products listed yet.
-                            </p>
-                          )}
+                          {(() => {
+                            const isChildLab =
+                              childDept.department?.kind === "LABORATORY" ||
+                              /lab/i.test(childDept.department?.name || "");
+                            const matchingOrders = isChildLab
+                              ? visitLabOrders.filter(
+                                  (o) => String(o.encounterId || "") === String(childDept.id),
+                                )
+                              : [];
+                            const orderedItems = matchingOrders.flatMap((o) =>
+                              (o.items || []).map((it) => ({ order: o, item: it })),
+                            );
+                            const childProducts = childDept.products || [];
+
+                            if (orderedItems.length === 0 && childProducts.length === 0) {
+                              return (
+                                <p className="mt-2 text-xs text-muted-foreground">
+                                  {isChildLab ? "No lab examinations requested yet." : "No products listed yet."}
+                                </p>
+                              );
+                            }
+
+                            return (
+                              <div className="mt-2 space-y-2">
+                                {orderedItems.length > 0 && (
+                                  <ul className="space-y-1.5 text-xs">
+                                    {orderedItems.map(({ item }) => {
+                                      const exam = examNameById.get(item.examinationId);
+                                      const linkedProds = exam ? getExamLinkedProducts(exam) : [];
+                                      const isPaid = item.billingStatus === "BILLED";
+                                      const isWaived = item.billingStatus === "WAIVED";
+                                      return (
+                                        <li
+                                          key={item.id}
+                                          className="flex items-start justify-between gap-2 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-1.5"
+                                        >
+                                          <div className="min-w-0">
+                                            <div className="font-medium text-foreground flex items-center gap-1.5 flex-wrap">
+                                              <FlaskConical className="h-3 w-3 text-violet-500 shrink-0" />
+                                              <span>{exam?.name || "Lab Examination"}</span>
+                                              {exam?.code && (
+                                                <span className="font-mono text-[10px] text-muted-foreground">
+                                                  {exam.code}
+                                                </span>
+                                              )}
+                                            </div>
+                                            {linkedProds.length > 0 && (
+                                              <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                                                Billing: {linkedProds.map((lp) => lp.product?.name || "Linked product").join(", ")}
+                                              </div>
+                                            )}
+                                          </div>
+                                          <div className="flex items-center gap-1 shrink-0">
+                                            <span
+                                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                                item.status === "CANCELLED"
+                                                  ? "bg-destructive/15 text-destructive"
+                                                  : isPaid
+                                                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                                    : isWaived
+                                                      ? "bg-muted text-muted-foreground"
+                                                      : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                              }`}
+                                            >
+                                              {item.status === "CANCELLED"
+                                                ? "Not Done"
+                                                : isPaid
+                                                  ? "Paid"
+                                                  : isWaived
+                                                    ? "Clinical"
+                                                    : "Unpaid"}
+                                            </span>
+                                            {!isFinalised &&
+                                              !isTerminalVisit &&
+                                              item.status !== "VERIFIED" &&
+                                              item.status !== "RELEASED" && (
+                                                <button
+                                                  type="button"
+                                                  disabled={removingOrderItemId === item.id}
+                                                  onClick={async () => {
+                                                    setRemovingOrderItemId(item.id);
+                                                    try {
+                                                      await deleteLabOrderItem(item.id);
+                                                      await removeLabExamProducts(String(childDept.id), item.examinationId);
+                                                      const refreshed = await listLabOrdersByVisit(String(visit.id)).catch(() => ({
+                                                        data: [] as LabOrder[],
+                                                      }));
+                                                      setVisitLabOrders(refreshed.data || []);
+                                                      onVisitRefetch?.();
+                                                      toast.success("Lab request removed");
+                                                    } catch (err) {
+                                                      toast.error(
+                                                        err instanceof Error ? err.message : "Failed to remove lab request",
+                                                      );
+                                                    } finally {
+                                                      setRemovingOrderItemId(null);
+                                                    }
+                                                  }}
+                                                  title="Remove lab request"
+                                                  aria-label="Remove lab request"
+                                                  className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors cursor-pointer disabled:opacity-50"
+                                                >
+                                                  <X className="h-3.5 w-3.5" />
+                                                </button>
+                                              )}
+                                            <span className="rounded border border-border/70 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                              {item.status}
+                                            </span>
+                                          </div>
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
+                                )}
+
+                                {childProducts.length > 0 && (
+                                  <ul className="space-y-1.5 text-xs text-muted-foreground">
+                                    {childProducts.map((line) => {
+                                      const isPendingConfirm =
+                                        line.billingConfirmationStatus === "PENDING_OPERATOR_CONFIRMATION";
+                                      const isConfirmingThis = confirmingChildProductId === line.id;
+                                      const lineSource = (line as unknown as { source?: string }).source;
+                                      const isBilledLine =
+                                        (line as unknown as { billingState?: string }).billingState === "BILLED" ||
+                                        String(line.status || "").toUpperCase() === "BILLED";
+                                      const canEditLine =
+                                        !productsLocked &&
+                                        !isFinalised &&
+                                        !isBilledLine &&
+                                        lineSource !== "PROFILE" &&
+                                        isEditableChildVisitDepartmentStatus(childDept.status);
+                                      const isQuantifiable = (line.product as unknown as { quantifiable?: boolean })?.quantifiable !== false;
+                                      const isBusyLine = updatingChildProductId === line.id;
+                                      return (
+                                        <li key={line.id} className="flex items-center justify-between gap-2 py-0.5">
+                                          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                                            <span className="font-medium text-foreground truncate">
+                                              {line.product?.name || "Product"}
+                                            </span>
+                                            <span className="text-muted-foreground">× {line.quantity}</span>
+                                            {lineSource === "LAB_EXAM" && (
+                                              <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 dark:text-violet-300">
+                                                Lab Exam
+                                              </span>
+                                            )}
+                                            {isPendingConfirm && (
+                                              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                                                Added in Billing
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="flex items-center gap-1 shrink-0">
+                                            {canEditLine && isQuantifiable && (
+                                              <div className="inline-flex items-center gap-0.5 rounded-full border border-border/70 bg-background px-1 py-0.5">
+                                                <button
+                                                  type="button"
+                                                  disabled={isBusyLine || Number(line.quantity) <= 1}
+                                                  onClick={async () => {
+                                                    const nextQty = Math.max(1, Number(line.quantity) - 1);
+                                                    setUpdatingChildProductId(line.id);
+                                                    try {
+                                                      const res = await updateChildProductQuantity(line.id, nextQty);
+                                                      if (res?.status !== "SUCCESS") {
+                                                        toast.error(res?.message || "Failed to update quantity");
+                                                      } else {
+                                                        onVisitRefetch?.();
+                                                      }
+                                                    } finally {
+                                                      setUpdatingChildProductId(null);
+                                                    }
+                                                  }}
+                                                  className="h-4 w-4 rounded-full flex items-center justify-center hover:bg-muted disabled:opacity-40 cursor-pointer"
+                                                  title="Decrease quantity"
+                                                >
+                                                  <Minus className="h-2.5 w-2.5" />
+                                                </button>
+                                                <span className="px-1 text-[10px] font-medium tabular-nums text-foreground">
+                                                  {line.quantity}
+                                                </span>
+                                                <button
+                                                  type="button"
+                                                  disabled={isBusyLine}
+                                                  onClick={async () => {
+                                                    const nextQty = Number(line.quantity) + 1;
+                                                    setUpdatingChildProductId(line.id);
+                                                    try {
+                                                      const res = await updateChildProductQuantity(line.id, nextQty);
+                                                      if (res?.status !== "SUCCESS") {
+                                                        toast.error(res?.message || "Failed to update quantity");
+                                                      } else {
+                                                        onVisitRefetch?.();
+                                                      }
+                                                    } finally {
+                                                      setUpdatingChildProductId(null);
+                                                    }
+                                                  }}
+                                                  className="h-4 w-4 rounded-full flex items-center justify-center hover:bg-muted disabled:opacity-40 cursor-pointer"
+                                                  title="Increase quantity"
+                                                >
+                                                  <Plus className="h-2.5 w-2.5" />
+                                                </button>
+                                              </div>
+                                            )}
+                                            {canEditLine && (
+                                              <button
+                                                type="button"
+                                                disabled={isBusyLine}
+                                                onClick={async () => {
+                                                  setUpdatingChildProductId(line.id);
+                                                  try {
+                                                    const res = await removeChildDepartmentProduct(
+                                                      String(visit.id),
+                                                      String(childDept.id),
+                                                      line.id,
+                                                    );
+                                                    if (res?.status !== "SUCCESS") {
+                                                      toast.error(res?.message || "Failed to remove product");
+                                                    } else {
+                                                      toast.info(`Removed ${line.product?.name || "product"}`);
+                                                      onVisitRefetch?.();
+                                                    }
+                                                  } finally {
+                                                    setUpdatingChildProductId(null);
+                                                  }
+                                                }}
+                                                className="h-6 w-6 rounded-full flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 disabled:opacity-40 cursor-pointer"
+                                                title={`Remove ${line.product?.name || "product"}`}
+                                              >
+                                                <XIcon className="h-3 w-3" />
+                                              </button>
+                                            )}
+                                            {isPendingConfirm && (
+                                              <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                disabled={isConfirmingThis || isFinalised || isBilled}
+                                                className="h-6 px-2 text-[12px] font-medium text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 border-emerald-300 dark:border-emerald-800 shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                                                onClick={async () => {
+                                                  try {
+                                                    setConfirmingChildProductId(line.id);
+                                                    await confirmVisitDepartmentProduct(line.id);
+                                                    toast.success("Product accepted");
+                                                    onVisitRefetch?.();
+                                                  } catch (err: any) {
+                                                    toast.error(err?.message || "Failed to confirm product");
+                                                  } finally {
+                                                    setConfirmingChildProductId(null);
+                                                  }
+                                                }}
+                                              >
+                                                {isConfirmingThis ? (
+                                                  <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                                                ) : (
+                                                  <Check className="h-3 w-3 mr-1 text-emerald-600" />
+                                                )}
+                                                Accept
+                                              </Button>
+                                            )}
+                                          </div>
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
+                                )}
+                              </div>
+                            );
+                          })()}
                           <div className="mt-3 flex flex-col gap-2">
                             <Button
                               type="button"
@@ -1812,7 +2436,10 @@ export function StandaloneConsultationView({
                                   handleContinueExistingChildRequest(childDept)
                                 }
                               >
-                                Add more products
+                                {childDept.department?.kind === "LABORATORY" ||
+                                /lab/i.test(childDept.department?.name || "")
+                                  ? "Add more lab exams"
+                                  : "Add more products"}
                               </Button>
                             )}
                           </div>
@@ -1854,6 +2481,27 @@ export function StandaloneConsultationView({
                   <p className="text-sm text-muted-foreground">
                     All services are already requested on this visit.
                   </p>
+                ) : availableSupportDepartmentsForNewRequest.length <= 6 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {availableSupportDepartmentsForNewRequest.map((dept) => {
+                      const active = String(selectedRequestDepartmentId || "") === String(dept.id);
+                      return (
+                        <button
+                          key={dept.id}
+                          type="button"
+                          onClick={() => handleSelectRequestDepartment(String(dept.id))}
+                          className={cn(
+                            "rounded-full border px-3 py-1.5 text-xs font-medium transition cursor-pointer",
+                            active
+                              ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                              : "border-border bg-muted/30 text-foreground hover:border-primary/50 hover:bg-muted/60",
+                          )}
+                        >
+                          {dept.name}
+                        </button>
+                      );
+                    })}
+                  </div>
                 ) : (
                   <Select
                     value={selectedRequestDepartmentId || undefined}
@@ -1893,6 +2541,196 @@ export function StandaloneConsultationView({
                   )}
                 </div>
 
+                {isSelectedDeptLab ? (
+                  <div className="space-y-3">
+                    {/* Clinical Lab Examination Search */}
+                    <div className="space-y-1.5">
+                      <label
+                        className="text-xs font-medium text-muted-foreground"
+                        htmlFor="investigation-lab-exam-search"
+                      >
+                        Search Lab Examinations
+                      </label>
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                        <input
+                          ref={investigationProductSearchRef}
+                          id="investigation-lab-exam-search"
+                          type="search"
+                          value={labExamSearchQuery}
+                          onChange={(event) => setLabExamSearchQuery(event.target.value)}
+                          onFocus={() => setLabExamSearchFocused(true)}
+                          onBlur={() => {
+                            window.setTimeout(() => {
+                              if (document.activeElement !== investigationProductSearchRef.current) {
+                                setLabExamSearchFocused(false);
+                              }
+                            }, 160);
+                          }}
+                          placeholder="Search lab examination by name, code, or LOINC…"
+                          className="w-full rounded-xl border border-border bg-background py-2 pl-9 pr-9 text-sm shadow-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
+                          autoComplete="off"
+                        />
+                        {labExamSearchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setLabExamSearchQuery("")}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                            aria-label="Clear search"
+                          >
+                            <XIcon className="h-4 w-4" />
+                          </button>
+                        )}
+                        {labExamSearchFocused && (
+                          <div className="absolute left-0 right-0 top-full z-20 mt-1 overflow-hidden rounded-xl border border-border bg-popover shadow-lg">
+                            {labExamsLoading && labExaminations.length === 0 ? (
+                              <div className="p-3 space-y-2">
+                                <Skeleton className="h-4 w-3/4 rounded" />
+                                <Skeleton className="h-4 w-1/2 rounded" />
+                              </div>
+                            ) : filteredLabExaminations.length === 0 ? (
+                              <p className="px-3 py-2 text-xs text-muted-foreground">
+                                No laboratory examinations found.
+                              </p>
+                            ) : (
+                              <ul className="max-h-56 overflow-y-auto py-1">
+                                {filteredLabExaminations.map((exam) => {
+                                  const alreadyAdded = pendingLabExams.some((e) => e.id === exam.id);
+                                  const linked = getExamLinkedProducts(exam);
+                                  return (
+                                    <li key={exam.id}>
+                                      <button
+                                        type="button"
+                                        disabled={alreadyAdded}
+                                        onMouseDown={(event) => event.preventDefault()}
+                                        onClick={() => {
+                                          setPendingLabExams((prev) =>
+                                            prev.some((e) => e.id === exam.id) ? prev : [...prev, exam],
+                                          );
+                                          setLabExamSearchQuery("");
+                                        }}
+                                        className="flex w-full items-start justify-between px-3 py-2 text-left text-sm hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 gap-2"
+                                      >
+                                        <div className="min-w-0 flex-1">
+                                          <div className="font-medium flex items-center gap-1.5 flex-wrap">
+                                            <span className="truncate">{exam.name}</span>
+                                            <span className="font-mono text-[10px] text-muted-foreground">
+                                              {exam.code}
+                                            </span>
+                                            {exam.loincCode && (
+                                              <span className="font-mono text-[10px] text-violet-600 dark:text-violet-400">
+                                                LOINC {exam.loincCode}
+                                              </span>
+                                            )}
+                                            {alreadyAdded && (
+                                              <span className="text-[10px] text-amber-600 font-semibold">• Added</span>
+                                            )}
+                                          </div>
+                                          <div className="text-[11px] text-muted-foreground mt-0.5 flex flex-wrap items-center gap-1.5">
+                                            {linked.length > 0 ? (
+                                              linked.map((lp) => (
+                                                <span
+                                                  key={lp.id}
+                                                  className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary font-medium"
+                                                >
+                                                  {lp.product?.name || "Billing product"}
+                                                  {lp.product?.clinicPrice != null && (
+                                                    <span>({formatRWF(lp.product.clinicPrice)})</span>
+                                                  )}
+                                                </span>
+                                              ))
+                                            ) : (
+                                              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                                Clinical only (no billing product linked)
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+                                      </button>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Selected Lab Examinations */}
+                    {pendingLabExams.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                          Selected Lab Examinations ({pendingLabExams.length})
+                        </div>
+                        <ul className="space-y-1.5">
+                          {pendingLabExams.map((exam) => {
+                            const linked = getExamLinkedProducts(exam);
+                            return (
+                              <li
+                                key={exam.id}
+                                className="flex items-start justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="font-medium flex items-center gap-1.5 flex-wrap">
+                                    <FlaskConical className="h-3.5 w-3.5 text-violet-500 shrink-0" />
+                                    <span className="truncate">{exam.name}</span>
+                                    <span className="font-mono text-[10px] text-muted-foreground">
+                                      {exam.code}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-muted-foreground mt-0.5 flex flex-wrap items-center gap-1">
+                                    {linked.length > 0 ? (
+                                      linked.map((lp) => (
+                                        <span
+                                          key={lp.id}
+                                          className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary font-medium"
+                                        >
+                                          {lp.product?.name || "Linked product"}
+                                          {lp.product?.clinicPrice != null && (
+                                            <span>• {formatRWF(lp.product.clinicPrice)}</span>
+                                          )}
+                                        </span>
+                                      ))
+                                    ) : (
+                                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                                        No billing product linked — clinical order
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingLabExams((prev) => prev.filter((e) => e.id !== exam.id))
+                                  }
+                                  className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                  aria-label={`Remove ${exam.name}`}
+                                >
+                                  <XIcon className="h-4 w-4" />
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+
+                    {/* Optional Clinical Notes / Instructions */}
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground">
+                        Clinical Notes / Lab Instructions (Optional)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={labClinicalNotes}
+                        onChange={(e) => setLabClinicalNotes(e.target.value)}
+                        placeholder="e.g. Suspected malaria, check parasites urgently, or custom lab request notes…"
+                        className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 resize-y"
+                      />
+                    </div>
+                  </div>
+                ) : (
                 <div className="space-y-2">
                   <label
                     className="sr-only"
@@ -2033,12 +2871,41 @@ export function StandaloneConsultationView({
                     )}
                   </div>
                 </div>
+                )}
 
                 {requestErrorMessage && (
                   <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
                     {requestErrorMessage}
                   </div>
                 )}
+
+                {isSelectedDeptLab && (() => {
+                  const needsFasting = pendingLabExams.some((e) => Boolean(e.requiresFastingContext));
+                  const needsPregnancy = pendingLabExams.some((e) => Boolean(e.requiresPregnancyContext));
+                  const flagCtx = extractMedLabContextFromFlags(activeClinicalFlags);
+                  const showPregBadge = flagCtx.isPregnant && needsPregnancy;
+                  if (!needsFasting && !showPregBadge) return null;
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/20 px-3 py-2 text-xs">
+                      {needsFasting && (
+                        <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
+                          <input
+                            type="checkbox"
+                            checked={labFasting}
+                            onChange={(e) => setLabFasting(e.target.checked)}
+                            className="h-3.5 w-3.5 rounded border-border"
+                          />
+                          <span>Fasting specimen</span>
+                        </label>
+                      )}
+                      {showPregBadge && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300">
+                          Pregnant{flagCtx.gestationalWeeks != null ? ` · ${flagCtx.gestationalWeeks}w` : ""} (from clinical flags)
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {pendingRequestProducts.length > 0 && (
                   <div className="space-y-2">
@@ -2315,19 +3182,27 @@ export function StandaloneConsultationView({
                       isSubmittingInvestigations ||
                       !firstVisitDepartmentId ||
                       !selectedRequestDepartmentId ||
-                      pendingRequestProducts.length === 0 ||
+                      (isSelectedDeptLab
+                        ? pendingLabExams.length === 0 && !labClinicalNotes.trim()
+                        : pendingRequestProducts.length === 0) ||
                       productsLocked
                     }
                   >
                     {isSubmittingInvestigations
                       ? "Submitting…"
-                      : pendingRequestProducts.length === 0
-                        ? isAppendingToExistingChild
-                          ? "Add products"
-                          : "Request products"
-                        : isAppendingToExistingChild
-                          ? `Add ${pendingRequestProducts.length} product${pendingRequestProducts.length === 1 ? "" : "s"}`
-                          : `Request ${pendingRequestProducts.length} product${pendingRequestProducts.length === 1 ? "" : "s"}`}
+                      : isSelectedDeptLab
+                        ? pendingLabExams.length > 0
+                          ? `Order ${pendingLabExams.length} lab exam${pendingLabExams.length === 1 ? "" : "s"}`
+                          : labClinicalNotes.trim()
+                            ? "Send lab request note"
+                            : "Select lab exam or note"
+                        : pendingRequestProducts.length === 0
+                          ? isAppendingToExistingChild
+                            ? "Add products"
+                            : "Request products"
+                          : isAppendingToExistingChild
+                            ? `Add ${pendingRequestProducts.length} product${pendingRequestProducts.length === 1 ? "" : "s"}`
+                            : `Request ${pendingRequestProducts.length} product${pendingRequestProducts.length === 1 ? "" : "s"}`}
                   </Button>
                 )}
               </div>

@@ -285,6 +285,8 @@ export const FormRenderer = forwardRef<FormRendererHandle, FormRendererProps>(
               return "Medications";
             case "product_listener":
               return "Procedures & Products";
+            case "orders_listener":
+              return "Orders & Lab Results";
             case "lab_record":
               return "Lab Results";
             default:

@@ -1260,6 +1260,11 @@ export const ADD_VISIT_DEPARTMENT_NOTE_MUTATION = gql`
           firstName
           lastName
         }
+        noteType
+        requiresAck
+        referenceType
+        referenceId
+        referenceLabel
         viewed
         createdAt
       }
@@ -1281,6 +1286,11 @@ export const MARK_VISIT_DEPARTMENT_NOTE_VIEWED_MUTATION = gql`
           firstName
           lastName
         }
+        noteType
+        requiresAck
+        referenceType
+        referenceId
+        referenceLabel
         viewed
         createdAt
       }

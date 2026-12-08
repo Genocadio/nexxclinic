@@ -10,6 +10,9 @@ export const ME_QUERY = gql`
         id
         firstName
         lastName
+        gender
+        dateOfBirth
+        profilePhotoUrl
         email
         phoneNumber
         username
@@ -74,6 +77,9 @@ export const GET_USERS_QUERY = gql`
         id
         firstName
         lastName
+        gender
+        dateOfBirth
+        profilePhotoUrl
         email
         phoneNumber
         username

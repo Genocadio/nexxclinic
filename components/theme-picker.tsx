@@ -108,10 +108,11 @@ function ThemePreview({ id }: { id: ThemePreference }) {
 }
 
 interface ThemePickerProps {
+  showPreview?: boolean
   className?: string
 }
 
-export function ThemePicker({ className }: ThemePickerProps) {
+export function ThemePicker({ showPreview = true, className }: ThemePickerProps) {
   const { preference, setThemePreference } = useTheme()
 
   return (
@@ -133,25 +134,29 @@ export function ThemePicker({ className }: ThemePickerProps) {
                 : "border-border/60 hover:border-border-strong hover:bg-muted/30 bg-card/60 dark:bg-slate-900/40"
             )}
           >
-            <div className="h-[92px] rounded-[10px] overflow-hidden">
-              <ThemePreview id={opt.id} />
-            </div>
+            {showPreview && (
+              <div className="h-[92px] rounded-[10px] overflow-hidden">
+                <ThemePreview id={opt.id} />
+              </div>
+            )}
 
             <div className="flex items-start justify-between gap-[6px]">
               <div className="min-w-0">
                 <div className="flex items-center gap-[6px] flex-wrap">
                   <Icon className={cn("w-[14px] h-[14px] shrink-0", opt.iconClass)} />
-                  <span className="font-semibold text-foreground text-[14px] leading-tight">{opt.name}</span>
+                  <span className="font-semibold text-foreground text-[13px] leading-tight">{opt.name}</span>
                   {opt.tag && (
                     <span className="text-[10px] uppercase font-bold tracking-wider px-[6px] py-[1px] rounded-[4px] bg-primary/15 text-primary shrink-0">
                       {opt.tag}
                     </span>
                   )}
                 </div>
-                <p className="text-[11.5px] text-muted-foreground mt-[4px] leading-[16px]">{opt.description}</p>
-                <p className="text-[11px] text-foreground/80 mt-[4px] leading-[15px]">
-                  <span className="font-semibold">Best for:</span> {opt.bestFor}
-                </p>
+                <p className="text-[11px] text-muted-foreground mt-[3px] leading-[15px] line-clamp-1">{opt.description}</p>
+                {showPreview && (
+                  <p className="text-[11px] text-foreground/80 mt-[4px] leading-[15px]">
+                    <span className="font-semibold">Best for:</span> {opt.bestFor}
+                  </p>
+                )}
               </div>
               <div
                 className={cn(

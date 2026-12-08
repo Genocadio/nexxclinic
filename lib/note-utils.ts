@@ -10,7 +10,11 @@ export interface NoteLike {
     lastName?: string;
     roles?: string[];
   } | null;
-  targetUsers?: Array<{ id?: string }> | null;
+  targetUsers?: Array<{ id?: string; firstName?: string | null; lastName?: string | null }> | null;
+  requiresAck?: boolean | null;
+  referenceType?: string | null;
+  referenceId?: string | null;
+  referenceLabel?: string | null;
   createdAt?: string | null;
   viewed?: boolean;
 }
@@ -106,6 +110,9 @@ export function isNoteUnreadForUser(
   department?: DepartmentLike | null
 ): boolean {
   if (!note) return false;
+  if (note.requiresAck === false) {
+    return false;
+  }
   if (!canUserViewNote(note, userRoles, currentUserId)) {
     return false;
   }

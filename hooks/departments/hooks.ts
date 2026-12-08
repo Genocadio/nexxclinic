@@ -67,6 +67,7 @@ export interface GqlDepartmentProfile {
 export interface GqlDepartment {
   id: string
   name: string
+  kind?: string | null
   insurancePolicyMode?: string | null
   nursing?: boolean | null
   supportRequests?: boolean | null
@@ -225,11 +226,12 @@ export interface DepartmentProfileMutationInput {
 
 export function useCreateDepartment() {
   const [mutate, { loading, error }] = useMutation<CreateDepartmentPayload>(CREATE_DEPARTMENT_MUTATION)
-  const createDepartment = async (name: string, input?: { insuranceProviderIds?: string[]; profiles?: DepartmentProfileMutationInput[]; insurancePolicyMode?: string; nursing?: boolean; supportRequests?: boolean; requestsProducts?: boolean }) => {
+  const createDepartment = async (name: string, input?: { kind?: DepartmentKind | string; insuranceProviderIds?: string[]; profiles?: DepartmentProfileMutationInput[]; insurancePolicyMode?: string; nursing?: boolean; supportRequests?: boolean; requestsProducts?: boolean }) => {
     const { data } = await mutate({
       variables: {
         input: {
           name,
+          kind: input?.kind,
           insuranceProviderIds: input?.insuranceProviderIds,
           profiles: input?.profiles,
           insurancePolicyMode: input?.insurancePolicyMode,
@@ -251,7 +253,7 @@ export function useCreateDepartment() {
 
 export function useUpdateDepartment() {
   const [mutate, { loading, error }] = useMutation<UpdateDepartmentPayload>(UPDATE_DEPARTMENT_MUTATION)
-  const updateDepartment = async (id: number | string, input: { name?: string; insuranceProviderIds?: string[]; profiles?: DepartmentProfileMutationInput[]; insurancePolicyMode?: string; nursing?: boolean; supportRequests?: boolean; requestsProducts?: boolean }) => {
+  const updateDepartment = async (id: number | string, input: { name?: string; kind?: DepartmentKind | string; insuranceProviderIds?: string[]; profiles?: DepartmentProfileMutationInput[]; insurancePolicyMode?: string; nursing?: boolean; supportRequests?: boolean; requestsProducts?: boolean }) => {
     const { data } = await mutate({ variables: { departmentId: id, input } })
     const payload = data?.updateDepartment
     return {
