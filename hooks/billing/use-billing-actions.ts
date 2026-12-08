@@ -859,6 +859,7 @@ export function useBillingPageActions(ctx: BillingActionsContext) {
 
         setBillingData((prev) => {
           if (!prev) return prev;
+          if (prev.items.some((it) => it.id === newBillingItem.id)) return prev;
           return {
             ...prev,
             items: [...prev.items, newBillingItem],
@@ -1029,6 +1030,7 @@ export function useBillingPageActions(ctx: BillingActionsContext) {
 
             setBillingData((prev) => {
               if (!prev) return prev;
+              if (prev.items.some((it) => it.id === newBillingItem.id)) return prev;
               return {
                 ...prev,
                 items: [...prev.items, newBillingItem],

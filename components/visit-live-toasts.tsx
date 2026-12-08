@@ -26,11 +26,13 @@ export interface LiveToastItem {
 export interface VisitLiveToastsProps {
   toasts: LiveToastItem[];
   onDismiss: (id: string) => void;
+  className?: string;
 }
 
 export function VisitLiveToasts({
   toasts,
   onDismiss,
+  className,
 }: VisitLiveToastsProps) {
   if (!toasts || toasts.length === 0) return null;
 
@@ -38,7 +40,10 @@ export function VisitLiveToasts({
     <div
       aria-live="polite"
       aria-label="Clinical and billing live updates"
-      className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-40 flex flex-col gap-1.5 sm:gap-2 items-end max-w-[calc(100vw-1.5rem)] sm:max-w-xs pointer-events-none select-none"
+      className={cn(
+        "fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-40 flex flex-col gap-1.5 sm:gap-2 items-end max-w-[calc(100vw-1.5rem)] sm:max-w-xs pointer-events-none select-none",
+        className,
+      )}
     >
       {toasts.map((toast) => {
         const variant = toast.variant || "info";

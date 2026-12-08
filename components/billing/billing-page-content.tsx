@@ -2221,6 +2221,7 @@ export function BillingPageContent() {
       <VisitLiveToasts
         toasts={allLiveToasts}
         onDismiss={handleDismissLiveToast}
+        className="bottom-20 sm:bottom-24"
       />
     </div>
   );

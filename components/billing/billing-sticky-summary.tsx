@@ -213,9 +213,10 @@ export function BillingStickySummary({
                   <p className="text-xl font-bold text-[#FF6900] tabular-nums leading-tight">
                     {formatRWF(totals.totalAmount)}
                   </p>
-                  {amountPaid > 0 && (
+                  {existingVisitBilling && billingTotals && billingTotals.paidAmount > 0 && (
                     <p className="text-[11px] text-muted-foreground tabular-nums">
-                      Paid {formatRWF(amountPaid)} · Remaining {formatRWF(remaining)}
+                      Paid {formatRWF(billingTotals.paidAmount)} · Remaining{" "}
+                      {formatRWF(Math.max(0, totals.totalAmount - billingTotals.paidAmount))}
                     </p>
                   )}
                 </div>
