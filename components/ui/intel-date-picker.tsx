@@ -67,13 +67,32 @@ function nextEmptySegment(
 }
 
 function parseSlashSegments(raw: string): { day: string; month: string; year: string } {
+  // Accept ISO paste/input (YYYY-MM-DD)
+  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (iso) return { day: iso[3], month: iso[2], year: iso[1] }
+
   if (raw.includes("/")) {
     const parts = raw.split("/")
     const day = (parts[0] || "").replace(/\D/g, "").slice(0, 2)
-    const month = (parts[1] || "").replace(/\D/g, "").slice(0, 2)
-    const year = (parts[2] || "").replace(/\D/g, "").slice(0, 4)
-    return { day, month, year }
+    const monthRaw = (parts[1] || "").replace(/\D/g, "")
+    const yearRaw = (parts[2] || "").replace(/\D/g, "")
+
+    // Handle "DD/MMYYYY" typed without a second slash (year digits spill into month segment).
+    if (parts.length === 2 && monthRaw.length > 2) {
+      return {
+        day,
+        month: monthRaw.slice(0, 2),
+        year: monthRaw.slice(2, 6),
+      }
+    }
+
+    return {
+      day,
+      month: monthRaw.slice(0, 2),
+      year: yearRaw.slice(0, 4),
+    }
   }
+
   const clean = raw.replace(/\D/g, "").slice(0, 8)
   return {
     day: clean.slice(0, 2),
@@ -84,11 +103,35 @@ function parseSlashSegments(raw: string): { day: string; month: string; year: st
 
 function detectSegmentAtCursor(text: string, cursorPos: number | null): DateSegment {
   if (cursorPos === null || cursorPos === undefined) return "day"
+
   const firstSlash = text.indexOf("/")
-  if (firstSlash === -1 || cursorPos <= firstSlash) return "day"
+  if (firstSlash === -1) {
+    // No slashes: infer from digit position (DDMMYYYY).
+    const digits = text.replace(/\D/g, "")
+    const pos = Math.min(cursorPos, digits.length)
+    if (pos <= 2 && digits.length <= 2) return "day"
+    if (pos <= 4) return "month"
+    return "year"
+  }
+
+  if (cursorPos <= firstSlash) return "day"
+
   const secondSlash = text.indexOf("/", firstSlash + 1)
-  if (secondSlash === -1 || cursorPos <= secondSlash) return "month"
-  return "year"
+  if (secondSlash !== -1) {
+    return cursorPos <= secondSlash ? "month" : "year"
+  }
+
+  // No second slash yet (e.g. "DD/MM"): if month is complete and cursor is at/past end,
+  // treat as year so typing continues into the year segment.
+  const monthPart = text.slice(firstSlash + 1).replace(/\D/g, "")
+  if (monthPart.length >= 2 && cursorPos >= firstSlash + 1 + monthPart.length) return "year"
+  return "month"
+}
+
+function cursorPosForSegment(seg: DateSegment, d: string, m: string, y: string): number {
+  if (seg === "day") return d.length
+  if (seg === "month") return d.length + 1 + m.length
+  return d.length + 1 + m.length + 1 + y.length
 }
 
 interface IntelDatePickerProps {
@@ -210,6 +253,7 @@ export function IntelDatePicker({
         return true
       }
     }
+    onChange?.("")
     return false
   }
 
@@ -234,7 +278,6 @@ export function IntelDatePicker({
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value
-    const cursorPos = e.target.selectionStart
 
     if (!raw.trim()) {
       setDay("")
@@ -251,8 +294,11 @@ export function IntelDatePicker({
     let nextMonth = parsed.month
     let nextYear = parsed.year
 
-    // Detect which segment the user is currently editing
-    let seg = detectSegmentAtCursor(raw, cursorPos)
+    // Segment is determined by the parsed result (stable for typed and pasted values),
+    // not the raw cursor position, which breaks when formatting adds/removes slashes.
+    let seg: DateSegment = "year"
+    if (nextDay.length < 2) seg = "day"
+    else if (nextMonth.length < 2) seg = "month"
 
     // Clamp day <= 31 and month <= 12
     if (nextDay.length === 2) {
@@ -273,13 +319,6 @@ export function IntelDatePicker({
       if (mNum === 0) nextMonth = "01"
     }
 
-    // Auto-advance from day -> month or month -> year when finishing typing a 2-digit segment from scratch
-    if (seg === "day" && day.length < 2 && nextDay.length === 2 && !raw.includes("/")) {
-      seg = "month"
-    } else if (seg === "month" && month.length < 2 && nextMonth.length === 2 && nextYear.length === 0) {
-      seg = "year"
-    }
-
     setDay(nextDay)
     setMonth(nextMonth)
     setYear(nextYear)
@@ -292,18 +331,13 @@ export function IntelDatePicker({
       if (yNum >= minYear && yNum <= maxYear) setCalYear(yNum)
     }
 
-    // Place cursor cleanly if we auto-inserted slashes while typing from empty
-    if (!raw.includes("/") && nextDay.length === 2 && !nextMonth && !nextYear) {
-      requestAnimationFrame(() => {
-        const el = inputRef.current
-        if (el) el.setSelectionRange(3, 3)
-      })
-    } else if (seg === "year" && month.length < 2 && nextMonth.length === 2 && !nextYear) {
-      requestAnimationFrame(() => {
-        const el = inputRef.current
-        if (el) el.setSelectionRange(6, 6)
-      })
-    }
+    // Keep cursor at the active segment boundary after value reformatting.
+    requestAnimationFrame(() => {
+      const el = inputRef.current
+      if (!el) return
+      const pos = cursorPosForSegment(seg, nextDay, nextMonth, nextYear)
+      el.setSelectionRange(pos, pos)
+    })
 
     emitIfComplete(nextDay, nextMonth, nextYear)
   }
@@ -351,6 +385,26 @@ export function IntelDatePicker({
     setYear(yStr)
     setCalYear(yNum)
     advanceOrClose("year", day, month, yStr)
+  }
+
+  const handleYearInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const yStr = e.target.value.replace(/\D/g, "").slice(0, 4)
+    setYear(yStr)
+    setActiveStage("year")
+    setMode("suggest")
+    if (yStr.length === 4) {
+      const yNum = Number(yStr)
+      if (yNum >= minYear && yNum <= maxYear) setCalYear(yNum)
+    }
+    // Keep focus on the main input so the normal flow stays consistent.
+    requestAnimationFrame(() => {
+      const el = inputRef.current
+      if (!el) return
+      const pos = cursorPosForSegment("year", day, month, yStr)
+      el.focus()
+      el.setSelectionRange(pos, pos)
+    })
+    emitIfComplete(day, month, yStr)
   }
 
   const selectCalendarDate = (dNum: number) => {
@@ -576,33 +630,49 @@ export function IntelDatePicker({
             )}
 
             {activeStage === "year" && (
-              suggestedYears.length === 0 ? (
-                <p className="py-3 text-center text-xs text-muted-foreground">No matching year</p>
-              ) : (
-                <div className="grid grid-cols-4 gap-1 max-h-48 overflow-y-auto">
-                  {suggestedYears.map((y) => {
-                    const isExact = year === String(y)
-                    return (
-                      <button
-                        key={y}
-                        type="button"
-                        onMouseDown={(e) => {
-                          e.preventDefault()
-                          selectYear(y)
-                        }}
-                        className={cn(
-                          "h-7 rounded-md text-xs font-mono tabular-nums transition-colors cursor-pointer",
-                          isExact
-                            ? "bg-primary text-primary-foreground font-semibold"
-                            : "hover:bg-muted text-foreground",
-                        )}
-                      >
-                        {y}
-                      </button>
-                    )
-                  })}
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={year}
+                    onChange={handleYearInput}
+                    placeholder="YYYY"
+                    aria-label="Year"
+                    className="h-8 w-full rounded-md border border-border/70 bg-background px-2 text-xs font-mono tabular-nums text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring/40"
+                  />
+                  <span className="text-[10px] text-muted-foreground whitespace-nowrap">
+                    {minYear}-{maxYear}
+                  </span>
                 </div>
-              )
+                {suggestedYears.length === 0 ? (
+                  <p className="py-2 text-center text-xs text-muted-foreground">No matching year</p>
+                ) : (
+                  <div className="grid grid-cols-4 gap-1 max-h-44 overflow-y-auto">
+                    {suggestedYears.map((y) => {
+                      const isExact = year === String(y)
+                      return (
+                        <button
+                          key={y}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault()
+                            selectYear(y)
+                          }}
+                          className={cn(
+                            "h-7 rounded-md text-xs font-mono tabular-nums transition-colors cursor-pointer",
+                            isExact
+                              ? "bg-primary text-primary-foreground font-semibold"
+                              : "hover:bg-muted text-foreground",
+                          )}
+                        >
+                          {y}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
             )}
           </div>,
           document.body,
