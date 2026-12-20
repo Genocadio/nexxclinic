@@ -1556,3 +1556,53 @@ export const SEND_VISIT_TO_NEXT_MUTATION = gql`
     }
   }
 `;
+
+export const ROUTE_TO_BILLING_MUTATION = gql`
+  mutation RouteToBilling($input: RouteToBillingInput!) {
+    routeToBilling(input: $input) {
+      status
+      message
+      data {
+        id
+        status
+        isDischarged
+        activeEpisodeCount
+        hasReturnedFromBilling
+        lastReturnReason
+        currentLocations
+        departments {
+          id
+          status
+          lastRoutingAction
+          awaitingRole
+          awaitingSince
+        }
+      }
+    }
+  }
+`;
+
+export const OVERRIDE_CUSTODY_MUTATION = gql`
+  mutation OverrideCustody($input: OverrideCustodyInput!) {
+    overrideCustody(input: $input) {
+      status
+      message
+      data {
+        id
+        status
+        isDischarged
+        activeEpisodeCount
+        hasReturnedFromBilling
+        lastReturnReason
+        currentLocations
+        departments {
+          id
+          status
+          lastRoutingAction
+          awaitingRole
+          awaitingSince
+        }
+      }
+    }
+  }
+`;

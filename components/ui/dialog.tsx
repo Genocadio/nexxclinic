@@ -46,6 +46,8 @@ function DialogContent({
   children,
   showCloseButton = true,
   overlayClassName,
+  onPointerDownOutside,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -62,6 +64,20 @@ function DialogContent({
       />
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        onPointerDownOutside={(e) => {
+          const target = e.target as HTMLElement | null
+          if (target?.closest('[data-intel-date-picker-popover], [data-portal-popover]')) {
+            e.preventDefault()
+          }
+          onPointerDownOutside?.(e)
+        }}
+        onInteractOutside={(e) => {
+          const target = e.target as HTMLElement | null
+          if (target?.closest('[data-intel-date-picker-popover], [data-portal-popover]')) {
+            e.preventDefault()
+          }
+          onInteractOutside?.(e)
+        }}
         className={cn(
           'fixed top-[50%] left-[50%] z-[100] grid w-full max-w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] translate-x-[-50%] translate-y-[-50%] gap-3.5 overflow-y-auto rounded-xl border p-5 sm:p-6 shadow-xl duration-200 sm:max-w-md bg-background',
           className

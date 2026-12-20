@@ -410,13 +410,16 @@ export function PhoneInputWithCountry({
         createPortal(
           <div
             ref={dropdownRef}
+            data-portal-popover=""
+            onMouseDown={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
             style={{
               position: 'fixed',
               left: dropdownCoords.left,
               top: dropdownCoords.top,
               transform: dropdownCoords.openUpward ? 'translateY(-100%)' : undefined,
             }}
-            className="z-[9999] w-72 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl"
+            className="pointer-events-auto z-[9999] w-72 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl"
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 e.stopPropagation()
@@ -457,7 +460,10 @@ export function PhoneInputWithCountry({
                   <button
                     key={country.code}
                     type="button"
-                    onClick={() => handleSelectCountry(country)}
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      handleSelectCountry(country)
+                    }}
                     className={cn(
                       'flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/70 cursor-pointer',
                       isSelected && 'bg-primary/12 font-semibold text-primary',

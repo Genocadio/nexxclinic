@@ -17,6 +17,7 @@ import {
   ShieldAlert,
   Pencil,
   RotateCcw,
+  CheckCircle,
 } from "lucide-react";
 import { isInsuranceActive, insuranceStatusLabel } from "@/lib/insurance-utils";
 import { formatDateOnly } from "@/lib/utils";
@@ -929,14 +930,31 @@ function TriagePageInner() {
 
                 {visit.status !== "COMPLETED" &&
                   visit.status !== "CANCELLED" && (
-                    <button
-                      type="button"
-                      onClick={() => setAddDeptOpen(true)}
-                      className="flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-semibold border border-dashed border-primary/50 hover:border-primary bg-primary/5 hover:bg-primary/10 text-primary transition-all cursor-pointer shadow-xs"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Add Department</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setAddDeptOpen(true)}
+                        className="flex items-center gap-1.5 h-8 px-3.5 rounded-full text-xs font-semibold border border-dashed border-primary/50 hover:border-primary bg-primary/5 hover:bg-primary/10 text-primary transition-all cursor-pointer shadow-xs"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Department</span>
+                      </button>
+                      {(visit.departments || []).some(
+                        (d) => String(d.status || "").toUpperCase() !== "CANCELLED",
+                      ) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            toast.success("Triage complete — patient queued in assigned department");
+                            router.push("/");
+                          }}
+                          className="flex items-center gap-1.5 h-8 px-4 rounded-full text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-all cursor-pointer shadow-xs"
+                        >
+                          <CheckCircle className="w-3.5 h-3.5" />
+                          <span>Finish Triage</span>
+                        </button>
+                      )}
+                    </>
                   )}
               </>
             ) : (

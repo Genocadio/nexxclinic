@@ -592,6 +592,7 @@ export interface Visit {
   estimatedPatientPay?: number | null;
   quickBillEligible?: boolean | null;
   currentLocations?: string | null;
+  nextLocations?: string | null;
   activeEpisodeCount?: number | null;
   isDischarged?: boolean | null;
   hasReturnedFromBilling?: boolean | null;

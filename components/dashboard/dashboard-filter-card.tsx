@@ -268,7 +268,7 @@ export function DashboardFilterCardContent({
               onClick={handleClearInsurance}
               className="text-[11px] text-primary hover:underline cursor-pointer"
             >
-              Reset ({isPrivateOnly ? 1 : selectedInsuranceIds.length})
+              Clear ({isPrivateOnly ? 1 : selectedInsuranceIds.length})
             </button>
           )}
         </div>
@@ -343,12 +343,12 @@ export function DashboardFilterCardContent({
                       checked={checked}
                       onCheckedChange={() => toggleInsurance(ins.id)}
                     />
-                    <div className="min-w-0 flex-1 flex items-center justify-between gap-1">
-                      <span className="font-medium text-foreground truncate">
-                        {ins.acronym ? `${ins.acronym} - ${ins.name}` : ins.name}
+                    <div className="min-w-0 flex-1 flex items-center justify-between gap-2">
+                      <span className="font-medium text-foreground leading-snug">
+                        {ins.name}
                       </span>
                       {ins.acronym && (
-                        <span className="text-[10px] font-semibold px-1 py-0.2 rounded bg-muted text-muted-foreground shrink-0">
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0">
                           {ins.acronym}
                         </span>
                       )}
@@ -547,7 +547,9 @@ export function DashboardFilterCardContent({
       {/* Popover Footer */}
       <div className="flex items-center justify-between pt-2 border-t border-border/40">
         <span className="text-[12px] text-muted-foreground">
-          {typeof matchCount === "number" ? `${matchCount} visits match` : ""}
+          {typeof matchCount === "number"
+            ? `${matchCount} ${matchCount === 1 ? "visit matches" : "visits match"}`
+            : ""}
         </span>
         {onClose && (
           <Button

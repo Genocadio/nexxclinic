@@ -667,18 +667,18 @@ export default function DepartmentsPage() {
                                 <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />
                               </Button>
                             </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem onClick={() => handleSelectDepartment(dept, 'settings')}>
+                            <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+                              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); handleSelectDepartment(dept, 'settings'); }}>
                                 <Settings className="h-4 w-4 mr-2" /> General Settings
                               </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handleSelectDepartment(dept, 'insurances')}>
+                              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); handleSelectDepartment(dept, 'insurances'); }}>
                                 <ShieldCheck className="h-4 w-4 mr-2" /> Insurances ({insuranceCount})
                               </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handleSelectDepartment(dept, 'profiles')}>
+                              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); handleSelectDepartment(dept, 'profiles'); }}>
                                 <Layers className="h-4 w-4 mr-2" /> Profiles ({profileCount})
                               </DropdownMenuItem>
                               {dept.kind !== DepartmentKind.LABORATORY && (
-                                <DropdownMenuItem onClick={() => handleSelectDepartment(dept, 'forms')}>
+                                <DropdownMenuItem onClick={(e) => { e.stopPropagation(); handleSelectDepartment(dept, 'forms'); }}>
                                   <FileText className="h-4 w-4 mr-2" /> Forms Management
                                 </DropdownMenuItem>
                               )}

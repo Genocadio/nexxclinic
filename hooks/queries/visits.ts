@@ -344,6 +344,7 @@ export const GET_VISIT_QUERY = gql`
         estimatedPatientPay
         quickBillEligible
         currentLocations
+        nextLocations
         activeEpisodeCount
         isDischarged
         hasReturnedFromBilling
@@ -700,6 +701,7 @@ export const VISITS_QUERY = gql`
         estimatedPatientPay
         quickBillEligible
         currentLocations
+        nextLocations
         activeEpisodeCount
         isDischarged
         hasReturnedFromBilling
@@ -983,6 +985,29 @@ export const VISIT_DEPARTMENT_NOTES_QUERY = gql`
         referenceLabel
         viewed
         createdAt
+      }
+    }
+  }
+`;
+
+export const VISIT_TRANSITIONS_QUERY = gql`
+  query VisitTransitions($visitId: ID!) {
+    visitTransitions(visitId: $visitId) {
+      status
+      message
+      data {
+        id
+        visitId
+        visitDepartmentId
+        departmentName
+        fromStatus
+        toStatus
+        actionType
+        targetDepartmentName
+        previousDepartmentName
+        actorName
+        occurredAt
+        note
       }
     }
   }

@@ -565,8 +565,16 @@ export default function VisitCreationModal({
 
           <div className="max-h-[calc(92vh-40px)] overflow-y-auto">
             {currentStep === "patient-selection" && (
-              <div className="rounded-2xl border border-border/50 bg-[#FBF2ED] dark:bg-slate-900 shadow-md p-3.5 sm:p-4.5 flex flex-col space-y-4">
-                <div className="text-center space-y-1">
+              <div className="relative rounded-2xl border border-border/50 bg-[#FBF2ED] dark:bg-slate-900 shadow-md p-3.5 sm:p-4.5 flex flex-col space-y-4">
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  aria-label="Close"
+                  className="absolute right-3 top-3 p-1.5 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+                <div className="text-center space-y-1 pr-6">
                   <h2 className="text-lg font-bold text-foreground">
                     {preSelectedPatientId
                       ? "Create Visit for Patient"
@@ -659,6 +667,7 @@ export default function VisitCreationModal({
                             <button
                               type="button"
                               onClick={() => setIsFilterOpen(false)}
+                              aria-label="Close filter"
                               className="text-muted-foreground hover:text-foreground p-1 rounded-md transition-colors cursor-pointer"
                             >
                               <X className="w-3.5 h-3.5" />

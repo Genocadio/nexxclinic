@@ -754,6 +754,7 @@ export function mapGqlVisit(
     estimatedPatientPay: visit.estimatedPatientPay ?? null,
     quickBillEligible: visit.quickBillEligible ?? null,
     currentLocations: (visit as any).currentLocations ?? null,
+    nextLocations: (visit as any).nextLocations ?? null,
     activeEpisodeCount: (visit as any).activeEpisodeCount ?? null,
     isDischarged: (visit as any).isDischarged ?? null,
     hasReturnedFromBilling: (visit as any).hasReturnedFromBilling ?? null,

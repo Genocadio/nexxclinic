@@ -136,6 +136,22 @@ describe("visit-flow-utils", () => {
     expect(badges.some((b) => b.label === "At Laboratory")).toBe(true);
   });
 
+  it("excludes BILLING departments from Needs Me so they land in In Care", () => {
+    const visitAtBilling: Visit = {
+      ...baseVisit,
+      departments: [
+        {
+          id: "vd-1",
+          status: "BILLING",
+          department: { id: "dept-consult", name: "Consultation", kind: "CONSULTATION" },
+          processors: [],
+        } as any,
+      ],
+    };
+    expect(isClinicianNeedsMe(visitAtBilling, "doc-1", ["dept-consult"])).toBe(false);
+    expect(isClinicianInCare(visitAtBilling, "doc-1", ["dept-consult"])).toBe(true);
+  });
+
   describe("discharge suppression & next destination routing", () => {
     it("suppresses discharge if other active departments exist", () => {
       const visitWithLab: Visit = {

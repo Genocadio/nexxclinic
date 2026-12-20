@@ -344,8 +344,30 @@ export default function PatientHistorySidePane({
     [onPreviewDepartmentAnswers, visits],
   );
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
   return (
-    <div className="fixed top-0 bottom-0 left-0 w-[min(420px,100vw)] bg-background border-r border-border shadow-2xl z-[89] flex flex-col overflow-hidden">
+    <>
+      <div
+        className="fixed inset-0 z-[88] bg-black/30 backdrop-blur-[1px]"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Patient Visit History"
+        className="fixed top-0 bottom-0 left-0 w-[min(420px,100vw)] bg-background border-r border-border shadow-2xl z-[89] flex flex-col overflow-hidden"
+      >
       {/* Header */}
       <div className="flex items-center justify-between p-4 border-b border-border flex-shrink-0">
         <div>
@@ -975,6 +997,7 @@ export default function PatientHistorySidePane({
           </div>
         )}
       </div>
-    </div>
+      </div>
+    </>
   );
 }

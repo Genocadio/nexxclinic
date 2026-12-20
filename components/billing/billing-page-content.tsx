@@ -55,6 +55,14 @@ import {
   isNoteUnreadForUser,
 } from "@/lib/note-utils";
 import { formatRWF } from "@/lib/utils";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { useUpdateVisitDepartmentStatus } from "@/hooks/auth-hooks";
 import {
   useAddProductToVisitDepartment,
@@ -79,6 +87,7 @@ import { useBillingPageActions } from "@/hooks/billing/use-billing-actions";
 import { useDeletePatientInsurance } from "@/hooks/patients/hooks";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog";
+import { Button } from "@/components/ui/button";
 import { EMPTY_TOTALS } from "@/hooks/billing/use-billing-totals";
 import { PageLoading } from "@/components/ui/page-loading";
 import {
@@ -2154,6 +2163,87 @@ export function BillingPageContent() {
           });
         }}
       />
+
+      <Dialog
+        open={postBillingActionOpen}
+        onOpenChange={(open) => {
+          if (!open && !dischargingVisit && !sendingVisitToNext) {
+            setPostBillingActionOpen(false);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Billing Saved — Next Step</DialogTitle>
+            <DialogDescription>
+              {nextDestination.targetDepartment
+                ? `This visit has a pending service (${nextDestination.targetDepartment.department?.name || "Next Department"}). Route the patient there or stay on Billing.`
+                : canDischargePatient || canDischargeVisit
+                  ? "All services are ready. You can release and complete this visit now."
+                  : "Bill recorded. Choose how to proceed with this visit."}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex flex-col gap-2 py-2">
+            {nextDestination.targetDepartment && (
+              <Button
+                disabled={sendingVisitToNext || dischargingVisit}
+                onClick={async () => {
+                  const fromId = String(
+                    activeVisitDepartment?.id ||
+                      (visit?.departments || []).find((d) => d.status === "BILLING")?.id ||
+                      "",
+                  );
+                  const targetDeptId = String(
+                    nextDestination.targetDepartment?.department?.id || "",
+                  );
+                  if (!visitId || !fromId || !targetDeptId) return;
+                  const res = await sendVisitToNext({
+                    visitId,
+                    fromDepartmentId: fromId,
+                    targetDepartmentId: targetDeptId,
+                    note: "Routed from Billing",
+                  });
+                  if (res?.status === "SUCCESS") {
+                    toast.success(
+                      `Patient routed to ${nextDestination.targetDepartment?.department?.name || "next department"}`,
+                    );
+                    setPostBillingActionOpen(false);
+                    await refetchVisit();
+                    await refetchBill();
+                  } else {
+                    toast.error(res?.message || "Failed to route patient");
+                  }
+                }}
+                className="w-full justify-start"
+              >
+                Send to {nextDestination.targetDepartment.department?.name || "Next Department"}
+              </Button>
+            )}
+
+            {(canDischargePatient || canDischargeVisit) && (
+              <Button
+                variant={nextDestination.targetDepartment ? "outline" : "default"}
+                disabled={dischargingVisit || sendingVisitToNext}
+                onClick={() => void handleDischargePatient()}
+                className="w-full justify-start"
+              >
+                Release &amp; Complete Visit
+              </Button>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              disabled={dischargingVisit || sendingVisitToNext}
+              onClick={() => setPostBillingActionOpen(false)}
+            >
+              Stay on Billing
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={dischargeConfirmOpen}

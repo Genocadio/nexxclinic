@@ -891,25 +891,28 @@ export default function ManageProductsPage() {
                                   <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />
                                 </Button>
                               </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
+                              <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
                                 <DropdownMenuItem
-                                  onClick={() =>
-                                    handleSelectProduct(item, "settings")
-                                  }
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSelectProduct(item, "settings");
+                                  }}
                                 >
                                   <Settings className="h-4 w-4 mr-2" /> Details & Pricing
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
-                                  onClick={() =>
-                                    handleSelectProduct(item, "insurances")
-                                  }
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSelectProduct(item, "insurances");
+                                  }}
                                 >
                                   <ShieldCheck className="h-4 w-4 mr-2" /> Insurances ({insuranceCount})
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
-                                  onClick={() =>
-                                    handleSelectProduct(item, "overview")
-                                  }
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSelectProduct(item, "overview");
+                                  }}
                                 >
                                   <Activity className="h-4 w-4 mr-2" /> Overview & Audit
                                 </DropdownMenuItem>

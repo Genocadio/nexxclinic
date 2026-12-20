@@ -34,6 +34,11 @@ import {
 } from "@/lib/sound-notifications";
 import { useConfirmVisitDepartmentProduct } from "@/hooks/billing/hooks";
 import { useRemoveLabExamProducts } from "@/hooks/visits/department-mutations";
+import {
+  useRouteToBilling,
+  useSendVisitToNext,
+  useOverrideCustody,
+} from "@/hooks/visits/visit-mutations";
 import type { Patient, Visit, VisitDepartment } from "@/lib/api-types";
 import {
   type LabExamination,
@@ -1443,6 +1448,133 @@ export function StandaloneConsultationView({
     vitalsHoverPin,
   ]);
 
+  const [routingDialogMode, setRoutingDialogMode] = useState<"DRAFT" | "FINAL" | null>(null);
+  const [routingBusy, setRoutingBusy] = useState(false);
+  const { routeToBilling } = useRouteToBilling();
+  const { sendVisitToNext } = useSendVisitToNext();
+  const { overrideCustody } = useOverrideCustody();
+  const [custodyOverrideOpen, setCustodyOverrideOpen] = useState(false);
+  const [custodyOverrideNote, setCustodyOverrideNote] = useState("");
+  const [custodyOverrideBusy, setCustodyOverrideBusy] = useState(false);
+  const pendingOverrideActionRef = useRef<(() => void) | null>(null);
+
+  const custodyHolder = useMemo(() => {
+    if (isDepartmentEditing) return null;
+    const allDepts = visit.departments || [];
+    const billingHolder = allDepts.find(
+      (d) => String(d.status || "").toUpperCase() === "BILLING",
+    );
+    if (effectiveDepartmentStatus === "BILLING" || billingHolder) {
+      return "Billing";
+    }
+    const otherActivePrimary = allDepts.find((d) => {
+      if (String(d.id) === String(visitDepartment.id)) return false;
+      const st = String(d.status || "").toUpperCase();
+      const kind = String(d.department?.kind || "CONSULTATION").toUpperCase();
+      const isPrimary =
+        kind === "CONSULTATION" || kind === "PROCEDURE_ROOM" || kind === "WARD";
+      return st === "ACTIVE" && isPrimary;
+    });
+    if (otherActivePrimary) {
+      return otherActivePrimary.department?.name || "another service";
+    }
+    return null;
+  }, [isDepartmentEditing, visit.departments, effectiveDepartmentStatus, visitDepartment.id]);
+
+  const requireCustodyOrOverride = (onAllowed: () => void) => {
+    if (!custodyHolder) {
+      onAllowed();
+      return;
+    }
+    pendingOverrideActionRef.current = onAllowed;
+    setCustodyOverrideNote("");
+    setCustodyOverrideOpen(true);
+  };
+
+  const handleConfirmCustodyOverride = async () => {
+    setCustodyOverrideBusy(true);
+    try {
+      const res = await overrideCustody({
+        visitId: String(visit.id),
+        targetDepartmentId: String(visitDepartment.id),
+        note: custodyOverrideNote.trim() || undefined,
+      });
+      if (res?.status !== "SUCCESS") {
+        toast.error(res?.message || "Failed to override custody");
+        return;
+      }
+      setLiveDepartmentStatus("ACTIVE");
+      toast.success(
+        `Custody transferred from ${custodyHolder} to ${visitDepartment.department?.name || "Consultation"}`,
+      );
+      setCustodyOverrideOpen(false);
+      await onVisitRefetch?.();
+      const cb = pendingOverrideActionRef.current;
+      pendingOverrideActionRef.current = null;
+      cb?.();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to override custody");
+    } finally {
+      setCustodyOverrideBusy(false);
+    }
+  };
+
+  const pendingNextDepartments = useMemo(() => {
+    const children = (visitDepartment as any).childVisitDepartments || [];
+    const allDepts = [...children, ...(visit.departments || [])];
+    const seen = new Set<string>();
+    return allDepts.filter((d: any) => {
+      if (!d || String(d.id) === String(visitDepartment.id)) return false;
+      const catalogId = String(d.department?.id || "");
+      if (!catalogId || seen.has(catalogId)) return false;
+      const st = String(d.status || "").toUpperCase();
+      if (st === "COMPLETED" || st === "FINALISED" || st === "CANCELLED") return false;
+      seen.add(catalogId);
+      return true;
+    });
+  }, [visit.departments, visitDepartment]);
+
+  const handleRouteAfterSave = async (action: "BILLING" | "HOME" | { targetDepartmentId: string; name: string }) => {
+    if (action === "HOME") {
+      setRoutingDialogMode(null);
+      router.push("/");
+      return;
+    }
+    setRoutingBusy(true);
+    try {
+      if (action === "BILLING") {
+        const res = await routeToBilling({
+          visitId: String(visit.id),
+          departmentId: String(visitDepartment.id),
+          note: routingDialogMode === "FINAL" ? "Consultation completed" : "Draft saved & sent to billing",
+        });
+        if (res?.status !== "SUCCESS") {
+          toast.error(res?.message || "Failed to send patient to billing");
+          return;
+        }
+        toast.success("Patient sent to billing");
+      } else {
+        const res = await sendVisitToNext({
+          visitId: String(visit.id),
+          fromDepartmentId: String(visitDepartment.id),
+          targetDepartmentId: action.targetDepartmentId,
+          note: `Routed from ${visitDepartment.department?.name || "Consultation"}`,
+        });
+        if (res?.status !== "SUCCESS") {
+          toast.error(res?.message || `Failed to send patient to ${action.name}`);
+          return;
+        }
+        toast.success(`Patient sent to ${action.name}`);
+      }
+      setRoutingDialogMode(null);
+      router.push("/");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Routing failed");
+    } finally {
+      setRoutingBusy(false);
+    }
+  };
+
   const handleManualSave = async () => {
     if (isFinalised) {
       toast.warn("This visit is already finalised.");
@@ -1458,17 +1590,15 @@ export function StandaloneConsultationView({
       }
       formRendererRef.current?.clearErrors();
 
-      // State transition rules:
-      // 1. If in edit mode (DEPARTMENT_EDITING): keep the state intact (sendToBilling: false).
-      // 2. Otherwise: sendToBilling: true. The backend inspects all departments on the visit;
-      //    if unbilled products exist, it transitions the departments to BILLING.
-      //    If already billed and no unbilled products exist, it just saves answers without changing state.
-      const shouldSendToBilling = !isDepartmentEditing;
-      await persistAnswers(answers, "DRAFT", { skipDuplicateCheck: true, sendToBilling: shouldSendToBilling });
+      await persistAnswers(answers, "DRAFT", { skipDuplicateCheck: true, sendToBilling: false });
 
-      toast.success("Consultation saved for later editing");
-      // "Complete Visit Edit Later" = done with this visit for now — head home.
-      router.push("/");
+      if (isDepartmentEditing) {
+        toast.success("Consultation saved for later editing");
+        router.push("/");
+        return;
+      }
+      toast.success("Consultation draft saved");
+      setRoutingDialogMode("DRAFT");
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Save failed");
     } finally {
@@ -1505,27 +1635,28 @@ export function StandaloneConsultationView({
         return;
       }
 
-      // State transition rules:
-      // 1. If in edit mode (DEPARTMENT_EDITING): keep the state intact (sendToBilling: false).
-      // 2. If unbilled products exist or visit was returned from billing: sendToBilling = true so it goes back to billing!
-      // 3. If visit is already billed / no unbilled products and not in edit mode: backend marks department as FINALISED.
-      const shouldSendToBilling = (!isDepartmentEditing && !isBilled) || isReturnedFromBilling;
-      await persistAnswers(answers, "FINAL", { skipDuplicateCheck: true, sendToBilling: shouldSendToBilling });
-
-      if (isReturnedFromBilling && visitDepartment?.id) {
-        if (effectiveDepartmentStatus !== "BILLING") {
-          await updateDepartmentStatus(String(visitDepartment.id), "BILLING");
-        }
+      if (isDepartmentEditing) {
+        await persistAnswers(answers, "FINAL", { skipDuplicateCheck: true, sendToBilling: false });
+        toast.success("Consultation answers saved successfully");
+        router.push("/");
+        return;
       }
 
-      toast.success(
-        isReturnedFromBilling
-          ? "Sent back to billing successfully"
-          : shouldSendToBilling
-            ? "Sent to billing successfully"
-            : "Consultation answers saved successfully",
-      );
-      router.push("/");
+      if (isReturnedFromBilling) {
+        await persistAnswers(answers, "FINAL", { skipDuplicateCheck: true, sendToBilling: false });
+        await routeToBilling({
+          visitId: String(visit.id),
+          departmentId: String(visitDepartment.id),
+          note: "Returned from clinician to billing",
+        });
+        toast.success("Sent back to billing successfully");
+        router.push("/");
+        return;
+      }
+
+      await persistAnswers(answers, "FINAL", { skipDuplicateCheck: true, sendToBilling: false });
+      toast.success("Consultation completed");
+      setRoutingDialogMode("FINAL");
     } catch (err: unknown) {
       toast.error(
         err instanceof Error ? err.message : "Failed to complete consultation",
@@ -1554,19 +1685,23 @@ export function StandaloneConsultationView({
   };
 
   const handleContinueExistingChildRequest = (childDept: VisitDepartment) => {
-    setRequestComposerMode("existing-child");
-    setTargetExistingChildVisitDepartmentId(String(childDept.id));
-    setSelectedRequestDepartmentId(String(childDept.department?.id || ""));
-    setRequestErrorMessage(null);
-    window.setTimeout(() => investigationProductSearchRef.current?.focus(), 50);
+    requireCustodyOrOverride(() => {
+      setRequestComposerMode("existing-child");
+      setTargetExistingChildVisitDepartmentId(String(childDept.id));
+      setSelectedRequestDepartmentId(String(childDept.department?.id || ""));
+      setRequestErrorMessage(null);
+      window.setTimeout(() => investigationProductSearchRef.current?.focus(), 50);
+    });
   };
 
   const handleStartOtherServiceRequest = () => {
-    setRequestComposerMode("other-service");
-    setSelectedRequestDepartmentId(null);
-    setTargetExistingChildVisitDepartmentId(null);
-    setPendingRequestProducts([]);
-    setRequestErrorMessage(null);
+    requireCustodyOrOverride(() => {
+      setRequestComposerMode("other-service");
+      setSelectedRequestDepartmentId(null);
+      setTargetExistingChildVisitDepartmentId(null);
+      setPendingRequestProducts([]);
+      setRequestErrorMessage(null);
+    });
   };
 
   const handleSelectRequestDepartment = (value: string) => {
@@ -1715,31 +1850,42 @@ export function StandaloneConsultationView({
             ? String(visit.patient.dateOfBirth).slice(0, 10)
             : "1990-01-01";
           const flagCtx = extractMedLabContextFromFlags(activeClinicalFlags);
-          await createLabOrder({
-            patientId: String(visit.patient.id),
-            visitId: String(visit.id),
-            encounterId: targetVisitDepartmentId,
-            priority: flagCtx.priority,
-            clinicalInformation: trimmedNotes || undefined,
-            idempotencyKey: `nexx-${targetVisitDepartmentId}-${Date.now()}`,
-            patientContextSnapshot: {
-              date_of_birth: dob,
-              sex: String(visit.patient.gender || "OTHER").toUpperCase(),
-              is_pregnant: labIsPregnant,
-              gestational_weeks:
-                labIsPregnant && Number.isFinite(parsedWeeks) ? parsedWeeks : null,
-              fasting: labFasting,
-              encounter_type: String(visitDepartment?.encounterType || "OUTPATIENT"),
-            },
-            items: pendingLabExams.map((exam) => {
-              const linked = getExamLinkedProducts(exam);
-              return {
-                examinationId: exam.id,
-                externalProductId: linked[0]?.id,
-                billingStatus: linked.length > 0 ? "PENDING_BILLING" : "WAIVED",
-              };
-            }),
-          });
+          try {
+            await createLabOrder({
+              patientId: String(visit.patient.id),
+              visitId: String(visit.id),
+              encounterId: targetVisitDepartmentId,
+              priority: flagCtx.priority,
+              clinicalInformation: trimmedNotes || undefined,
+              idempotencyKey: `nexx-${targetVisitDepartmentId}-${Date.now()}`,
+              patientContextSnapshot: {
+                date_of_birth: dob,
+                sex: String(visit.patient.gender || "OTHER").toUpperCase(),
+                is_pregnant: labIsPregnant,
+                gestational_weeks:
+                  labIsPregnant && Number.isFinite(parsedWeeks) ? parsedWeeks : null,
+                fasting: labFasting,
+                encounter_type: String(visitDepartment?.encounterType || "OUTPATIENT"),
+              },
+              items: pendingLabExams.map((exam) => {
+                const linked = getExamLinkedProducts(exam);
+                return {
+                  examinationId: exam.id,
+                  externalProductId: linked[0]?.id,
+                  billingStatus: linked.length > 0 ? "PENDING_BILLING" : "WAIVED",
+                };
+              }),
+            });
+          } catch (labErr) {
+            // Roll back any newly added LAB_EXAM billing products so NexxClinic doesn't keep orphaned charges
+            for (const exam of pendingLabExams) {
+              await removeLabExamProducts(
+                targetVisitDepartmentId,
+                exam.id,
+              ).catch(() => {});
+            }
+            throw labErr;
+          }
         }
 
         await refreshLabCatalogueAndOrders();
@@ -3261,6 +3407,137 @@ export function StandaloneConsultationView({
         toasts={allLiveToasts}
         onDismiss={handleDismissLiveToast}
       />
+
+      {/* Post-Save / Post-Completion Patient Routing Dialog */}
+      <Dialog
+        open={routingDialogMode !== null}
+        onOpenChange={(open) => {
+          if (!open && !routingBusy) {
+            setRoutingDialogMode(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {routingDialogMode === "FINAL"
+                ? "Route Patient Next"
+                : "Draft Saved — Where Next?"}
+            </DialogTitle>
+            <DialogDescription>
+              {pendingNextDepartments.length > 0
+                ? "This visit has pending requests or next departments. Send the patient to Billing first or directly to the next service."
+                : "Send the patient to Billing to settle any charges or verify and release the visit (even if billable total is zero)."}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex flex-col gap-2 py-2">
+            <Button
+              disabled={routingBusy}
+              onClick={() => void handleRouteAfterSave("BILLING")}
+              className="w-full justify-start gap-2"
+            >
+              {routingBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Receipt className="h-4 w-4" />
+              )}
+              <span>Send to Billing</span>
+            </Button>
+
+            {pendingNextDepartments.map((nextDept: any) => {
+              const targetId = String(nextDept.department?.id || "");
+              const targetName = nextDept.department?.name || "Next Department";
+              return (
+                <Button
+                  key={nextDept.id}
+                  variant="outline"
+                  disabled={routingBusy}
+                  onClick={() =>
+                    void handleRouteAfterSave({
+                      targetDepartmentId: targetId,
+                      name: targetName,
+                    })
+                  }
+                  className="w-full justify-start gap-2"
+                >
+                  <FlaskConical className="h-4 w-4 text-primary" />
+                  <span>Send to {targetName}</span>
+                </Button>
+              );
+            })}
+          </div>
+
+          <DialogFooter className="gap-2 sm:justify-between">
+            <Button
+              variant="ghost"
+              disabled={routingBusy}
+              onClick={() => setRoutingDialogMode(null)}
+            >
+              Stay Here
+            </Button>
+            {routingDialogMode === "DRAFT" && (
+              <Button
+                variant="secondary"
+                disabled={routingBusy}
+                onClick={() => void handleRouteAfterSave("HOME")}
+              >
+                Keep Open & Go Home
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Custody Override Confirmation Dialog */}
+      <Dialog
+        open={custodyOverrideOpen}
+        onOpenChange={(open) => {
+          if (!open && !custodyOverrideBusy) {
+            setCustodyOverrideOpen(false);
+            pendingOverrideActionRef.current = null;
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Override {custodyHolder} Custody?</DialogTitle>
+            <DialogDescription>
+              This patient is currently held by <strong>{custodyHolder}</strong>. You can fill clinical form notes without overriding, but adding products or requests requires confirming an override so {custodyHolder} is notified.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="py-2">
+            <input
+              type="text"
+              value={custodyOverrideNote}
+              onChange={(e) => setCustodyOverrideNote(e.target.value)}
+              placeholder="Optional reason for override..."
+              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              disabled={custodyOverrideBusy}
+              onClick={() => {
+                setCustodyOverrideOpen(false);
+                pendingOverrideActionRef.current = null;
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={custodyOverrideBusy}
+              onClick={() => void handleConfirmCustodyOverride()}
+            >
+              {custodyOverrideBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin mr-1.5" />
+              ) : null}
+              Confirm Override
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

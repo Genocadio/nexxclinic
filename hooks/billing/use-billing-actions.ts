@@ -31,6 +31,7 @@ import {
   buildCreateBillInput,
   buildEditBillInput,
 } from "@/lib/billing-input-builders";
+import { useDischargeVisit } from "@/hooks/visits/visit-mutations";
 import type { Visit, VisitBilling, PatientInsurance } from "@/lib/api-types";
 import type { VisitBillingTotals } from "@/lib/visit-billing-utils";
 import type { VisitDepartment } from "@/hooks/types";
@@ -194,6 +195,8 @@ export function useBillingPageActions(ctx: BillingActionsContext) {
     openInvoicePreview(invoiceUrl);
   };
 
+  const { dischargeVisit } = useDischargeVisit();
+
   const [dischargeConfirmOpen, setDischargeConfirmOpen] = useState(false);
   const [postBillingActionOpen, setPostBillingActionOpen] = useState(false);
 
@@ -211,34 +214,20 @@ export function useBillingPageActions(ctx: BillingActionsContext) {
     if (!visit) return;
 
     try {
-      const allDepartments = flattenVisitDepartmentsForBilling(
-        visit.departments || [],
-      );
-      const notCompleted = allDepartments.filter(
-        (dept) => dept.status !== "COMPLETED",
-      );
+      const res = await dischargeVisit({
+        visitId: String(visit.id),
+        departmentId: activeVisitDepartment?.id
+          ? String(activeVisitDepartment.id)
+          : undefined,
+      });
 
-      if (notCompleted.length > 0) {
-        for (const dept of notCompleted) {
-          const visitDeptId = String(dept.id || "");
-          if (!visitDeptId) continue;
-
-          const res = await updateDepartmentStatus(visitDeptId, "COMPLETED");
-          if (res?.status !== "SUCCESS") {
-            toast.error(
-              res?.messages?.[0]?.text ||
-                "Failed to complete department during discharge",
-            );
-            return;
-          }
-        }
-      } else {
-        // Re-apply completed status to last department to trigger backend visit completion aggregation.
-        const fallbackDepartment = allDepartments[allDepartments.length - 1];
-        const fallbackId = String(fallbackDepartment?.id || "");
-        if (fallbackId) {
-          await updateDepartmentStatus(fallbackId, "COMPLETED");
-        }
+      if (res?.status !== "SUCCESS") {
+        toast.error(
+          res?.message ||
+            res?.messages?.[0]?.text ||
+            "Failed to discharge patient",
+        );
+        return;
       }
 
       await refetchVisit();
@@ -482,6 +471,8 @@ export function useBillingPageActions(ctx: BillingActionsContext) {
         );
         if (completeDepartment) {
           await handlePreviewBilling();
+        } else if (!isEditingBill) {
+          setPostBillingActionOpen(true);
         }
         return true;
       } else {

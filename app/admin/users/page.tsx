@@ -928,28 +928,36 @@ export default function ManageUsersPage() {
                                 <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />
                               </Button>
                             </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
+                            <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
                               <DropdownMenuItem
-                                onClick={() => handleSelectUser(user, "profile")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSelectUser(user, "profile");
+                                }}
                               >
                                 <Settings className="h-4 w-4 mr-2" /> Profile & Contact
                               </DropdownMenuItem>
                               <DropdownMenuItem
-                                onClick={() => handleSelectUser(user, "roles")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSelectUser(user, "roles");
+                                }}
                               >
                                 <ShieldCheck className="h-4 w-4 mr-2" /> Roles ({userRoles.length})
                               </DropdownMenuItem>
                               <DropdownMenuItem
-                                onClick={() =>
-                                  handleSelectUser(user, "departments")
-                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSelectUser(user, "departments");
+                                }}
                               >
                                 <Building2 className="h-4 w-4 mr-2" /> Departments ({deptCount})
                               </DropdownMenuItem>
                               <DropdownMenuItem
-                                onClick={() =>
-                                  handleSelectUser(user, "security")
-                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSelectUser(user, "security");
+                                }}
                               >
                                 <LockKeyhole className="h-4 w-4 mr-2" /> Security & Access
                               </DropdownMenuItem>

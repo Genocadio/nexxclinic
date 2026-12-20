@@ -112,6 +112,18 @@ export function ConsultationPreviewSheet({
     previewForm,
     previewReadyLogged,
   ])
+  useEffect(() => {
+    if (!open) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault()
+        onOpenChange(false)
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [open, onOpenChange])
+
   if (!isRendered || typeof document === "undefined") {
     return null
   }

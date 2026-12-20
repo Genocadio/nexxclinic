@@ -163,8 +163,9 @@ export function IntelDatePicker({
   const [year, setYear] = useState(initial.year)
   const [activeStage, setActiveStage] = useState<DateSegment>("day")
   const [mode, setMode] = useState<"closed" | "suggest" | "calendar">("closed")
+  const [calView, setCalView] = useState<"days" | "months" | "years">("days")
   const [calMonth, setCalMonth] = useState(() => (initial.month ? Number(initial.month) : new Date().getMonth() + 1))
-  const [calYear, setCalYear] = useState(() => (initial.year ? Number(initial.year) : 1995))
+  const [calYear, setCalYear] = useState(() => (initial.year ? Number(initial.year) : Math.min(1995, maxYear)))
 
   const containerRef = useRef<HTMLDivElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
@@ -387,26 +388,6 @@ export function IntelDatePicker({
     advanceOrClose("year", day, month, yStr)
   }
 
-  const handleYearInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const yStr = e.target.value.replace(/\D/g, "").slice(0, 4)
-    setYear(yStr)
-    setActiveStage("year")
-    setMode("suggest")
-    if (yStr.length === 4) {
-      const yNum = Number(yStr)
-      if (yNum >= minYear && yNum <= maxYear) setCalYear(yNum)
-    }
-    // Keep focus on the main input so the normal flow stays consistent.
-    requestAnimationFrame(() => {
-      const el = inputRef.current
-      if (!el) return
-      const pos = cursorPosForSegment("year", day, month, yStr)
-      el.focus()
-      el.setSelectionRange(pos, pos)
-    })
-    emitIfComplete(day, month, yStr)
-  }
-
   const selectCalendarDate = (dNum: number) => {
     const dStr = String(dNum).padStart(2, "0")
     const mStr = String(calMonth).padStart(2, "0")
@@ -425,14 +406,14 @@ export function IntelDatePicker({
       allYears.push(y)
     }
     if (!year || year.length === 4) {
-      return allYears.slice(0, 24)
+      return allYears
     }
     const prefixMatches = allYears.filter((y) => String(y).startsWith(year))
     if (prefixMatches.length > 0) {
-      return prefixMatches.slice(0, 24)
+      return prefixMatches
     }
     const containsMatches = allYears.filter((y) => String(y).includes(year))
-    return containsMatches.slice(0, 24)
+    return containsMatches
   }, [year, minYear, maxYear])
 
   const maxDayForMonth = useMemo(() => {
@@ -515,7 +496,13 @@ export function IntelDatePicker({
         <button
           type="button"
           disabled={disabled}
-          onClick={() => setMode((prev) => (prev === "calendar" ? "closed" : "calendar"))}
+          onMouseDown={(e) => {
+            e.preventDefault()
+          }}
+          onClick={() => {
+            setCalView("days")
+            setMode((prev) => (prev === "calendar" ? "closed" : "calendar"))
+          }}
           aria-label="Open calendar"
           title="Pick from calendar"
           className="flex h-full shrink-0 items-center justify-center px-2.5 text-muted-foreground hover:text-foreground hover:bg-muted/40 border-l border-border/60 transition-colors cursor-pointer"
@@ -531,13 +518,16 @@ export function IntelDatePicker({
         createPortal(
           <div
             ref={popoverRef}
+            data-intel-date-picker-popover=""
+            onMouseDown={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
             style={{
               position: "fixed",
               left: popoverCoords.left,
               top: popoverCoords.top,
               transform: popoverCoords.openUpward ? "translateY(-100%)" : undefined,
             }}
-            className="z-[9999] w-72 rounded-xl border border-border bg-popover p-2.5 text-popover-foreground shadow-xl animate-in fade-in-0 zoom-in-95 duration-100"
+            className="pointer-events-auto z-[9999] w-72 rounded-xl border border-border bg-popover p-2.5 text-popover-foreground shadow-xl animate-in fade-in-0 zoom-in-95 duration-100"
           >
             {/* Segment Switcher Tabs: edit Day, Month, or Year in any order */}
             <div className="flex items-center justify-between gap-1 mb-2 pb-1.5 border-b border-border/50">
@@ -630,25 +620,15 @@ export function IntelDatePicker({
             )}
 
             {activeStage === "year" && (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={year}
-                    onChange={handleYearInput}
-                    placeholder="YYYY"
-                    aria-label="Year"
-                    className="h-8 w-full rounded-md border border-border/70 bg-background px-2 text-xs font-mono tabular-nums text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring/40"
-                  />
-                  <span className="text-[10px] text-muted-foreground whitespace-nowrap">
-                    {minYear}-{maxYear}
-                  </span>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[10px] text-muted-foreground px-0.5">
+                  <span>Type year or pick below</span>
+                  <span className="tabular-nums">{minYear}–{maxYear}</span>
                 </div>
                 {suggestedYears.length === 0 ? (
                   <p className="py-2 text-center text-xs text-muted-foreground">No matching year</p>
                 ) : (
-                  <div className="grid grid-cols-4 gap-1 max-h-44 overflow-y-auto">
+                  <div className="grid grid-cols-4 gap-1 max-h-48 overflow-y-auto pr-0.5">
                     {suggestedYears.map((y) => {
                       const isExact = year === String(y)
                       return (
@@ -685,17 +665,21 @@ export function IntelDatePicker({
         createPortal(
           <div
             ref={popoverRef}
+            data-intel-date-picker-popover=""
+            onMouseDown={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
             style={{
               position: "fixed",
               left: popoverCoords.left,
               top: popoverCoords.top,
               transform: popoverCoords.openUpward ? "translateY(-100%)" : undefined,
             }}
-            className="z-[9999] w-72 rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-xl animate-in fade-in-0 zoom-in-95 duration-100"
+            className="pointer-events-auto z-[9999] w-72 rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-xl animate-in fade-in-0 zoom-in-95 duration-100"
           >
             <div className="flex items-center justify-between gap-1.5 mb-2">
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   if (calMonth === 1) {
                     setCalMonth(12)
@@ -711,35 +695,40 @@ export function IntelDatePicker({
               </button>
 
               <div className="flex items-center gap-1">
-                <select
-                  value={calMonth}
-                  onChange={(e) => setCalMonth(Number(e.target.value))}
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setCalView((v) => (v === "months" ? "days" : "months"))}
                   aria-label="Select month"
-                  className="h-7 rounded-md border border-border/60 bg-background px-1.5 text-xs font-medium cursor-pointer"
+                  className={cn(
+                    "h-7 rounded-md border px-2 text-xs font-medium cursor-pointer transition-colors",
+                    calView === "months"
+                      ? "bg-primary text-primary-foreground border-primary"
+                      : "border-border/60 bg-background hover:bg-muted",
+                  )}
                 >
-                  {MONTHS.map((m) => (
-                    <option key={m.num} value={Number(m.num)}>
-                      {m.short}
-                    </option>
-                  ))}
-                </select>
+                  {MONTHS[calMonth - 1]?.short || "Jan"}
+                </button>
 
-                <select
-                  value={calYear}
-                  onChange={(e) => setCalYear(Number(e.target.value))}
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setCalView((v) => (v === "years" ? "days" : "years"))}
                   aria-label="Select year"
-                  className="h-7 rounded-md border border-border/60 bg-background px-1.5 text-xs font-mono cursor-pointer"
+                  className={cn(
+                    "h-7 rounded-md border px-2 text-xs font-mono cursor-pointer transition-colors",
+                    calView === "years"
+                      ? "bg-primary text-primary-foreground border-primary"
+                      : "border-border/60 bg-background hover:bg-muted",
+                  )}
                 >
-                  {Array.from({ length: maxYear - minYear + 1 }, (_, i) => maxYear - i).map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                </select>
+                  {calYear}
+                </button>
               </div>
 
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   if (calMonth === 12) {
                     setCalMonth(1)
@@ -755,37 +744,97 @@ export function IntelDatePicker({
               </button>
             </div>
 
-            <div className="grid grid-cols-7 gap-1 mb-1 text-center text-[10px] font-medium text-muted-foreground">
-              {WEEKDAYS.map((w) => (
-                <div key={w} className="py-0.5">
-                  {w}
-                </div>
-              ))}
-            </div>
+            {calView === "months" && (
+              <div className="grid grid-cols-4 gap-1 py-1">
+                {MONTHS.map((m) => {
+                  const mNum = Number(m.num)
+                  const active = calMonth === mNum
+                  return (
+                    <button
+                      key={m.num}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setCalMonth(mNum)
+                        setCalView("days")
+                      }}
+                      className={cn(
+                        "h-8 rounded-md text-xs font-medium cursor-pointer transition-colors",
+                        active
+                          ? "bg-primary text-primary-foreground font-semibold"
+                          : "hover:bg-muted text-foreground",
+                      )}
+                    >
+                      {m.short}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
 
-            <div className="grid grid-cols-7 gap-1">
-              {calendarCells.map((cell, idx) =>
-                cell === null ? (
-                  <div key={`empty-${idx}`} />
-                ) : (
-                  <button
-                    key={cell}
-                    type="button"
-                    onClick={() => selectCalendarDate(cell)}
-                    className={cn(
-                      "h-7 rounded-md text-xs tabular-nums transition-colors cursor-pointer",
-                      day === String(cell).padStart(2, "0") &&
-                        month === String(calMonth).padStart(2, "0") &&
-                        year === String(calYear)
-                        ? "bg-primary text-primary-foreground font-semibold"
-                        : "hover:bg-muted text-foreground",
-                    )}
-                  >
-                    {cell}
-                  </button>
-                ),
-              )}
-            </div>
+            {calView === "years" && (
+              <div className="grid grid-cols-4 gap-1 max-h-48 overflow-y-auto pr-0.5 py-1">
+                {Array.from({ length: maxYear - minYear + 1 }, (_, i) => maxYear - i).map((y) => {
+                  const active = calYear === y
+                  return (
+                    <button
+                      key={y}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setCalYear(y)
+                        setCalView("days")
+                      }}
+                      className={cn(
+                        "h-7 rounded-md text-xs font-mono tabular-nums cursor-pointer transition-colors",
+                        active
+                          ? "bg-primary text-primary-foreground font-semibold"
+                          : "hover:bg-muted text-foreground",
+                      )}
+                    >
+                      {y}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {calView === "days" && (
+              <>
+                <div className="grid grid-cols-7 gap-1 mb-1 text-center text-[10px] font-medium text-muted-foreground">
+                  {WEEKDAYS.map((w) => (
+                    <div key={w} className="py-0.5">
+                      {w}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-7 gap-1">
+                  {calendarCells.map((cell, idx) =>
+                    cell === null ? (
+                      <div key={`empty-${idx}`} />
+                    ) : (
+                      <button
+                        key={cell}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => selectCalendarDate(cell)}
+                        className={cn(
+                          "h-7 rounded-md text-xs tabular-nums transition-colors cursor-pointer",
+                          day === String(cell).padStart(2, "0") &&
+                            month === String(calMonth).padStart(2, "0") &&
+                            year === String(calYear)
+                            ? "bg-primary text-primary-foreground font-semibold"
+                            : "hover:bg-muted text-foreground",
+                        )}
+                      >
+                        {cell}
+                      </button>
+                    ),
+                  )}
+                </div>
+              </>
+            )}
           </div>,
           document.body,
         )}

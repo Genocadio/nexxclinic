@@ -7,6 +7,22 @@ export interface ParsedLocationSummary {
   kind?: DepartmentKind | string;
   status?: string;
   awaitingRole?: string;
+  since?: string;
+  isChild?: boolean;
+  parentVisitDepartmentId?: string;
+  previousDepartmentName?: string;
+  lastRoutingAction?: string;
+  isTriage?: boolean;
+}
+
+export interface ParsedNextLocationSummary {
+  id?: string;
+  departmentId?: string;
+  name: string;
+  kind?: DepartmentKind | string;
+  status?: string;
+  awaitingRole?: string;
+  relation?: "CHILD_REQUEST" | "NEXT_DEPARTMENT" | "BILLING" | "DISCHARGE" | string;
 }
 
 export interface VisitFlowBadge {
@@ -34,6 +50,46 @@ export function parseCurrentLocations(
         kind: loc?.kind,
         status: loc?.status,
         awaitingRole: loc?.awaitingRole,
+        since: loc?.since ? String(loc.since) : undefined,
+        isChild: Boolean(loc?.isChild),
+        parentVisitDepartmentId: loc?.parentVisitDepartmentId
+          ? String(loc.parentVisitDepartmentId)
+          : undefined,
+        previousDepartmentName: loc?.previousDepartmentName
+          ? String(loc.previousDepartmentName)
+          : undefined,
+        lastRoutingAction: loc?.lastRoutingAction
+          ? String(loc.lastRoutingAction)
+          : undefined,
+        isTriage: Boolean(loc?.isTriage),
+      }));
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Safely parse the backend-computed JSON string `visit.nextLocations`.
+ */
+export function parseNextLocations(
+  rawNextLocations?: string | null,
+): ParsedNextLocationSummary[] {
+  if (!rawNextLocations || typeof rawNextLocations !== "string") {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(rawNextLocations);
+    if (Array.isArray(parsed)) {
+      return parsed.map((loc) => ({
+        id: loc?.id ? String(loc.id) : undefined,
+        departmentId: loc?.departmentId ? String(loc.departmentId) : undefined,
+        name: loc?.name ? String(loc.name) : "Unknown",
+        kind: loc?.kind,
+        status: loc?.status,
+        awaitingRole: loc?.awaitingRole,
+        relation: loc?.relation,
       }));
     }
     return [];
@@ -168,7 +224,9 @@ export function isClinicianNeedsMe(
     (d) =>
       d.status !== "CANCELLED" &&
       d.status !== "COMPLETED" &&
-      d.status !== "FINALISED",
+      d.status !== "FINALISED" &&
+      d.status !== "BILLING" &&
+      (d.status as string) !== "DEPARTMENT_EDITING",
   );
 
   // Check if any consultation department needs clinician attention
@@ -295,6 +353,19 @@ export function getVisitFlowBadges(visit: Visit): VisitFlowBadge[] {
     badges.push({
       id: "returned_from_billing",
       label: "Returned from Billing",
+      variant: "amber",
+      iconName: "rotate-ccw",
+    });
+  }
+
+  // 1b. Notice: Custody Overridden
+  const hasOverridden = flattenVisitDepartments(visit.departments || []).some(
+    (d) => (d as any).lastRoutingAction === "OVERRIDDEN",
+  );
+  if (hasOverridden) {
+    badges.push({
+      id: "custody_overridden",
+      label: "Overridden",
       variant: "amber",
       iconName: "rotate-ccw",
     });

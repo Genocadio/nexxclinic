@@ -23,6 +23,8 @@ import {
   DISCHARGE_VISIT_MUTATION,
   SEND_BACK_VISIT_MUTATION,
   SEND_VISIT_TO_NEXT_MUTATION,
+  ROUTE_TO_BILLING_MUTATION,
+  OVERRIDE_CUSTODY_MUTATION,
 } from "../mutations";
 import type { Visit, ApiResponse } from "../types";
 import { mapGqlVisit, type GqlVisit } from "@/lib/gql-mappers";
@@ -576,4 +578,60 @@ export function useSendVisitToNext() {
   };
 
   return { sendVisitToNext, loading, error };
+}
+
+export function useRouteToBilling() {
+  const [mutation, { loading, error }] = useMutation(ROUTE_TO_BILLING_MUTATION);
+
+  const routeToBilling = async (input: {
+    visitId: string;
+    departmentId?: string | null;
+    note?: string | null;
+  }): Promise<ApiResponse<any>> => {
+    try {
+      const result = await mutation({ variables: { input } });
+      const payload = result.data?.routeToBilling;
+      return {
+        status: payload?.status || "ERROR",
+        message: payload?.message,
+        messages: payload?.message
+          ? [{ text: payload.message, type: payload.status || "ERROR" }]
+          : undefined,
+        data: payload?.data,
+      };
+    } catch (err) {
+      console.error("Route to billing error:", err);
+      throw err;
+    }
+  };
+
+  return { routeToBilling, loading, error };
+}
+
+export function useOverrideCustody() {
+  const [mutation, { loading, error }] = useMutation(OVERRIDE_CUSTODY_MUTATION);
+
+  const overrideCustody = async (input: {
+    visitId: string;
+    targetDepartmentId: string;
+    note?: string | null;
+  }): Promise<ApiResponse<any>> => {
+    try {
+      const result = await mutation({ variables: { input } });
+      const payload = result.data?.overrideCustody;
+      return {
+        status: payload?.status || "ERROR",
+        message: payload?.message,
+        messages: payload?.message
+          ? [{ text: payload.message, type: payload.status || "ERROR" }]
+          : undefined,
+        data: payload?.data,
+      };
+    } catch (err) {
+      console.error("Override custody error:", err);
+      throw err;
+    }
+  };
+
+  return { overrideCustody, loading, error };
 }

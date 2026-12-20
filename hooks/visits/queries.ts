@@ -5,6 +5,7 @@ import {
   VISITS_QUERY,
   DASHBOARD_STATS_QUERY,
   LAST_PATIENT_DEPARTMENT_VISIT_QUERY,
+  VISIT_TRANSITIONS_QUERY,
 } from "../queries";
 import type { Visit } from "../types";
 import type { LastPatientDepartmentVisitOutput } from "@/lib/api-types";
@@ -170,6 +171,50 @@ export function useLastPatientDepartmentVisit(
 
   return {
     data: result,
+    loading,
+    error: error?.message || null,
+    refetch,
+  };
+}
+
+export interface VisitDepartmentTransitionItem {
+  id: string;
+  visitId: string;
+  visitDepartmentId?: string | null;
+  departmentName?: string | null;
+  fromStatus: string;
+  toStatus: string;
+  actionType: string;
+  targetDepartmentName?: string | null;
+  previousDepartmentName?: string | null;
+  actorName?: string | null;
+  occurredAt: string;
+  note?: string | null;
+}
+
+export function useVisitTransitions(
+  visitId: string | null,
+  options?: { skip?: boolean },
+) {
+  const { data, loading, error, refetch } = useQuery<{
+    visitTransitions?: {
+      status?: string;
+      message?: string;
+      data?: VisitDepartmentTransitionItem[];
+    };
+  }>(VISIT_TRANSITIONS_QUERY, {
+    variables: { visitId },
+    skip: !visitId || options?.skip,
+    fetchPolicy: "cache-and-network",
+  });
+
+  const transitions = useMemo(
+    () => data?.visitTransitions?.data || [],
+    [data],
+  );
+
+  return {
+    transitions,
     loading,
     error: error?.message || null,
     refetch,

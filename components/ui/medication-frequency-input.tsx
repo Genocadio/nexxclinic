@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
@@ -52,6 +53,38 @@ export function MedicationFrequencyInput({
   const containerRef = React.useRef<HTMLDivElement>(null)
   const inputRef = React.useRef<HTMLInputElement>(null)
   const listRef = React.useRef<HTMLDivElement>(null)
+  const [popoverCoords, setPopoverCoords] = React.useState<{
+    top: number
+    left: number
+    openUpward: boolean
+  } | null>(null)
+
+  const updatePopoverPosition = React.useCallback(() => {
+    const el = containerRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const spaceBelow = window.innerHeight - rect.bottom
+    const openUpward = spaceBelow < 248 && rect.top > spaceBelow
+    setPopoverCoords({
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - 328)),
+      top: openUpward ? rect.top - 4 : rect.bottom + 4,
+      openUpward,
+    })
+  }, [])
+
+  React.useEffect(() => {
+    if (!open) {
+      setPopoverCoords(null)
+      return
+    }
+    updatePopoverPosition()
+    window.addEventListener('resize', updatePopoverPosition)
+    window.addEventListener('scroll', updatePopoverPosition, true)
+    return () => {
+      window.removeEventListener('resize', updatePopoverPosition)
+      window.removeEventListener('scroll', updatePopoverPosition, true)
+    }
+  }, [open, updatePopoverPosition])
 
   const query = value.trim().toLowerCase()
 
@@ -67,14 +100,20 @@ export function MedicationFrequencyInput({
 
   // Close when clicking outside
   React.useEffect(() => {
+    if (!open) return
     const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(target) &&
+        (!listRef.current || !listRef.current.contains(target))
+      ) {
         setOpen(false)
       }
     }
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [])
+  }, [open])
 
   const handleSelect = (acronym: string) => {
     onChange(acronym)
@@ -158,51 +197,64 @@ export function MedicationFrequencyInput({
         </button>
       </div>
 
-      {open && (
-        <div
-          ref={listRef}
-          className="absolute left-0 top-full mt-1 w-[280px] sm:w-[320px] max-h-60 overflow-y-auto rounded-xl border border-border/80 bg-popover/95 backdrop-blur-md text-popover-foreground shadow-xl z-50 p-1.5 divide-y divide-border/20 isolate animate-in fade-in-0 zoom-in-95 duration-100"
-        >
-          {filteredOptions.length > 0 ? (
-            <div className="space-y-0.5">
-              {filteredOptions.map((opt, idx) => {
-                const isSelected = value.trim().toUpperCase() === opt.acronym
-                const isHighlighted = idx === highlightedIndex
-                return (
-                  <button
-                    key={opt.acronym}
-                    type="button"
-                    data-frequency-item
-                    onMouseDown={(e) => {
-                      e.preventDefault()
-                      handleSelect(opt.acronym)
-                    }}
-                    onMouseEnter={() => setHighlightedIndex(idx)}
-                    className={cn(
-                      'w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 text-left rounded-lg text-xs transition-colors cursor-pointer',
-                      isHighlighted || isSelected
-                        ? 'bg-primary/10 text-primary font-medium'
-                        : 'hover:bg-muted/70 text-foreground'
-                    )}
-                  >
-                    <span className="font-bold tracking-wide text-xs shrink-0">
-                      {opt.acronym}
-                    </span>
-                    <span className="text-[11px] text-muted-foreground truncate text-right">
-                      {opt.meaning}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          ) : (
-            <div className="px-2.5 py-2 text-xs text-muted-foreground">
-              Custom frequency: <span className="font-semibold text-foreground">"{value}"</span>
-              <p className="text-[10px] text-muted-foreground/80 mt-0.5">Click away to keep custom value</p>
-            </div>
-          )}
-        </div>
-      )}
+      {open &&
+        popoverCoords &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={listRef}
+            data-portal-popover=""
+            onMouseDown={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              left: popoverCoords.left,
+              top: popoverCoords.top,
+              transform: popoverCoords.openUpward ? 'translateY(-100%)' : undefined,
+            }}
+            className="pointer-events-auto z-[9999] w-[280px] sm:w-[320px] max-h-60 overflow-y-auto rounded-xl border border-border/80 bg-popover/95 backdrop-blur-md text-popover-foreground shadow-xl p-1.5 divide-y divide-border/20 isolate animate-in fade-in-0 zoom-in-95 duration-100"
+          >
+            {filteredOptions.length > 0 ? (
+              <div className="space-y-0.5">
+                {filteredOptions.map((opt, idx) => {
+                  const isSelected = value.trim().toUpperCase() === opt.acronym
+                  const isHighlighted = idx === highlightedIndex
+                  return (
+                    <button
+                      key={opt.acronym}
+                      type="button"
+                      data-frequency-item
+                      onMouseDown={(e) => {
+                        e.preventDefault()
+                        handleSelect(opt.acronym)
+                      }}
+                      onMouseEnter={() => setHighlightedIndex(idx)}
+                      className={cn(
+                        'w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 text-left rounded-lg text-xs transition-colors cursor-pointer',
+                        isHighlighted || isSelected
+                          ? 'bg-primary/10 text-primary font-medium'
+                          : 'hover:bg-muted/70 text-foreground'
+                      )}
+                    >
+                      <span className="font-bold tracking-wide text-xs shrink-0">
+                        {opt.acronym}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground truncate text-right">
+                        {opt.meaning}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="px-2.5 py-2 text-xs text-muted-foreground">
+                Custom frequency: <span className="font-semibold text-foreground">"{value}"</span>
+                <p className="text-[10px] text-muted-foreground/80 mt-0.5">Click away to keep custom value</p>
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }

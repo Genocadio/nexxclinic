@@ -1,5 +1,5 @@
 "use client"
-import { useState, useMemo, useEffect, useRef } from "react"
+import { useState, useMemo, useEffect, useRef, useCallback } from "react"
 import { finishNavigationFeedback, notifyNavigationStart, useRouter } from "@/lib/navigation"
 import { useAuth } from "@/lib/auth-context"
 import {
@@ -71,6 +71,8 @@ const ProfileSelectDialog = dynamic(
 )
 import { useChangeVisitDepartmentProfile, useConsultVisit } from "@/hooks/visits/department-mutations"
 import { useCompleteVisit, useCancelVisit } from "@/hooks/visits/visit-mutations"
+import { parseCurrentLocations, parseNextLocations } from "@/lib/visit-flow-utils"
+import { VisitFlowHistory } from "@/components/dashboard/visit-flow-history"
 import type { DepartmentProfile } from "@/lib/api-types"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -118,6 +120,7 @@ import {
   FlaskConical,
   Flag,
   Play,
+  PauseCircle,
 } from "lucide-react"
 import { GET_CLINICAL_FLAGS_QUERY, type ClinicalFlagItem } from "@/hooks/clinical-flags/hooks"
 import { toast } from "react-toastify"
@@ -646,7 +649,34 @@ export default function DashboardPage() {
   const restingPillWidthRef = useRef<number | null>(null)
   const [visibleTabLabelCount, setVisibleTabLabelCount] = useState<number>(4)
   const [hoveredTabId, setHoveredTabId] = useState<string | null>(null)
+  const hoverLeaveTimerRef = useRef<number | null>(null)
   const isToolbarSearchExpanded = compactSearchExpanded || searchQuery.trim().length > 0
+
+  const handleTabHoverEnter = useCallback((tabId: string) => {
+    if (hoverLeaveTimerRef.current !== null) {
+      window.clearTimeout(hoverLeaveTimerRef.current)
+      hoverLeaveTimerRef.current = null
+    }
+    setHoveredTabId(tabId)
+  }, [])
+
+  const handleTabHoverLeave = useCallback(() => {
+    if (hoverLeaveTimerRef.current !== null) {
+      window.clearTimeout(hoverLeaveTimerRef.current)
+    }
+    hoverLeaveTimerRef.current = window.setTimeout(() => {
+      setHoveredTabId(null)
+      hoverLeaveTimerRef.current = null
+    }, 90)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (hoverLeaveTimerRef.current !== null) {
+        window.clearTimeout(hoverLeaveTimerRef.current)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     const el = toolbarContainerRef.current
@@ -661,13 +691,14 @@ export default function DashboardPage() {
       const reservedToolsWidth = isToolbarSearchExpanded ? 240 : containerWidth < 768 ? 56 : 100
       const tabCount = Math.max(1, availableTabs.length)
       const remainingForTabs = availableBarWidth - reservedToolsWidth - 20
-      const extraForLabels = remainingForTabs - tabCount * 66
-      const maxLabels = Math.max(0, Math.floor(extraForLabels / 84))
-
-      if (maxLabels >= tabCount) {
+      const allFitWidth = tabCount * 62 + tabCount * 88
+      if (remainingForTabs >= allFitWidth) {
         setVisibleTabLabelCount(tabCount)
       } else {
-        setVisibleTabLabelCount(Math.min(3, maxLabels))
+        // Reserve room for active + hovered labels so all tab icons stay visible without clipping
+        const extraForStaticLabels = remainingForTabs - tabCount * 62 - 170
+        const maxLabels = Math.max(0, Math.floor(extraForStaticLabels / 90))
+        setVisibleTabLabelCount(Math.min(2, maxLabels))
       }
     }
 
@@ -1694,118 +1725,112 @@ export default function DashboardPage() {
   }
   const getVisitActiveDepartmentInfo = (visit: Visit) => {
     const allDepts = flattenVisitDepartments(visit.departments || [])
+    const parsedLocs = parseCurrentLocations((visit as any).currentLocations)
+
+    const isVisitTerminal =
+      (visit as any).isDischarged === true ||
+      visit.status === "COMPLETED" ||
+      visit.status === "FINALISED"
+
+    // 1. Trust the backend visit flow state (`visit.currentLocations`) uniformly for every user
+    if (!isVisitTerminal && parsedLocs.length > 0) {
+      const primaryLoc =
+        parsedLocs.find((l) => {
+          const st = String(l.status || "").toUpperCase()
+          return st === "BILLING" || st === "DEPARTMENT_EDITING"
+        }) ||
+        parsedLocs.find((l) => {
+          const st = String(l.status || "").toUpperCase()
+          return (st === "ACTIVE" || st === "IN_PROGRESS") && l.isChild
+        }) ||
+        parsedLocs.find((l) => {
+          const st = String(l.status || "").toUpperCase()
+          return st === "ACTIVE" || st === "IN_PROGRESS"
+        }) ||
+        parsedLocs[0]
+
+      const matchedDept =
+        primaryLoc.id && primaryLoc.id !== "triage"
+          ? allDepts.find((d) => String(d.id) === String(primaryLoc.id)) || null
+          : null
+
+      const locStatus = String(primaryLoc.status || "ACTIVE").toUpperCase()
+      const isTriage = Boolean(primaryLoc.isTriage || primaryLoc.kind === "TRIAGE")
+      const sinceTs =
+        primaryLoc.since ||
+        (matchedDept as any)?.awaitingSince ||
+        (locStatus === "ACTIVE" ? matchedDept?.startedAt : null) ||
+        matchedDept?.createdAt ||
+        (visit as any).lastFlowActivityAt ||
+        visit.createdAt ||
+        visit.visitDate
+
+      return {
+        activeDept: matchedDept,
+        displayName: isTriage ? "Triage / Check-in" : primaryLoc.name,
+        status: locStatus,
+        isTriage,
+        duration:
+          locStatus === "PENDING" && !primaryLoc.since && !(matchedDept as any)?.awaitingSince
+            ? null
+            : formatDepartmentDuration(sinceTs, null, visit.visitDate),
+        previousDepartmentName: primaryLoc.previousDepartmentName,
+        lastRoutingAction: primaryLoc.lastRoutingAction,
+        awaitingRole: primaryLoc.awaitingRole,
+        allDepts,
+      }
+    }
+
     if (allDepts.length === 0) {
       return {
         activeDept: null,
         displayName: "Triage / Check-in",
-        status: "IN_PROGRESS",
-        isTriage: true,
-        duration: formatDepartmentDuration(visit.visitDate),
+        status: isVisitTerminal ? "COMPLETED" : "IN_PROGRESS",
+        isTriage: !isVisitTerminal,
+        duration: formatDepartmentDuration(
+          (visit as any).lastFlowActivityAt || visit.createdAt || visit.visitDate,
+          null,
+          visit.visitDate,
+        ),
         allDepts: [],
       }
     }
 
-    const childDeptIds = new Set<string>()
-    for (const rootDept of visit.departments || []) {
-      for (const child of rootDept.childVisitDepartments || []) {
-        if (child?.id) childDeptIds.add(child.id)
-      }
-    }
-
-    const isOpenStatus = (s: string) =>
-      s === "ACTIVE" ||
-      s === "IN_PROGRESS" ||
-      s === "DEPARTMENT_EDITING" ||
-      s === "BILLING" ||
-      s === "ON_HOLD" ||
-      s === "PENDING"
-
     const buildInfo = (dept: Visit["departments"][number]) => {
       const s = String(dept.status || "ACTIVE").toUpperCase()
+      const sinceTimestamp =
+        (dept as any).awaitingSince ||
+        (s === "ACTIVE" ? dept.startedAt : null) ||
+        dept.createdAt
       return {
         activeDept: dept,
         displayName: dept.department?.name || (s === "PENDING" ? "Pending Department" : "Active Department"),
         status: dept.status || "ACTIVE",
         isTriage: false,
         duration:
-          s === "PENDING"
+          s === "PENDING" && !(dept as any).awaitingSince
             ? null
-            : formatDepartmentDuration(dept.createdAt, null, visit.visitDate),
+            : formatDepartmentDuration(sinceTimestamp, null, visit.visitDate),
         allDepts,
       }
     }
 
-    // 1. Prioritize an open child department (e.g. patient is in Lab/Imaging even for users in the parent department)
-    const openChildDept = allDepts.find((dept) => {
-      const s = String(dept.status || "").toUpperCase()
-      return isOpenStatus(s) && dept.id && childDeptIds.has(dept.id)
-    })
-    if (openChildDept) {
-      return buildInfo(openChildDept)
+    // Legacy fallback when `currentLocations` is empty
+    const billingOrActiveDept =
+      allDepts.find((d) => {
+        const s = String(d.status || "").toUpperCase()
+        return s === "BILLING" || s === "DEPARTMENT_EDITING"
+      }) ||
+      allDepts.find((d) => {
+        const s = String(d.status || "").toUpperCase()
+        return s === "ACTIVE" || s === "IN_PROGRESS" || s === "ON_HOLD"
+      }) ||
+      allDepts.find((d) => String(d.status || "").toUpperCase() === "PENDING")
+
+    if (billingOrActiveDept) {
+      return buildInfo(billingOrActiveDept)
     }
 
-    // 1b. If MedLab has unreleased requests (even without a child Lab VisitDepartment), show Laboratory
-    const medlabItems = medlabRequestsByVisit[visit.id] || []
-    if (medlabItems.length > 0 && !isLabCompletedUtil(visit, medlabItems)) {
-      const existingLabDept = allDepts.find(
-        (d) => isLabVisitDepartment(d) && String(d.status || "").toUpperCase() !== "CANCELLED",
-      )
-      const earliestLabOrderedAt = medlabItems
-        .map((it) => it.orderedAt)
-        .filter((v): v is string => Boolean(v))
-        .sort()[0]
-      return {
-        activeDept: existingLabDept || null,
-        displayName: existingLabDept?.department?.name || "Laboratory",
-        status: isLabOnHoldUtil(visit, medlabItems)
-          ? "ON_HOLD"
-          : isLabInCareUtil(visit, medlabItems)
-            ? "IN_PROGRESS"
-            : "PENDING",
-        isTriage: false,
-        duration:
-          existingLabDept?.createdAt || earliestLabOrderedAt
-            ? formatDepartmentDuration(existingLabDept?.createdAt || earliestLabOrderedAt, null)
-            : null,
-        allDepts,
-      }
-    }
-
-    // 2. Next prioritize an open department belonging to the logged-in user
-    const userOpenDept = allDepts.find((dept) => {
-      const s = String(dept.status || "").toUpperCase()
-      const deptId = String(dept.department?.id || dept.id || "")
-      return isOpenStatus(s) && deptId && userDepartmentIds.includes(deptId)
-    })
-    if (userOpenDept) {
-      return buildInfo(userOpenDept)
-    }
-
-    // 3. Otherwise look for active / in-progress / editing / billing / on-hold department
-    const activeDept = allDepts.find((dept) => {
-      const s = String(dept.status || "").toUpperCase()
-      return (
-        s === "ACTIVE" ||
-        s === "IN_PROGRESS" ||
-        s === "DEPARTMENT_EDITING" ||
-        s === "BILLING" ||
-        s === "ON_HOLD"
-      )
-    })
-    if (activeDept) {
-      return buildInfo(activeDept)
-    }
-
-    // 4. Look for first pending department
-    const pendingDept = allDepts.find((dept) => {
-      const s = String(dept.status || "").toUpperCase()
-      return s === "PENDING"
-    })
-    if (pendingDept) {
-      return buildInfo(pendingDept)
-    }
-
-    // 3. If all completed / finalised / cancelled
     const lastDept = allDepts[allDepts.length - 1]
     const allCompleted = allDepts.every((dept) => {
       const s = String(dept.status || "").toUpperCase()
@@ -2002,7 +2027,6 @@ export default function DashboardPage() {
 
     let cancelled = false
     for (const v of toFetch) {
-      checkedFlagsVisitsRef.current.add(v.id)
       void apolloClient
         .query<{ clinicalFlags?: { status: string; data?: ClinicalFlagItem[] } }>({
           query: GET_CLINICAL_FLAGS_QUERY,
@@ -2015,6 +2039,7 @@ export default function DashboardPage() {
         })
         .then((res) => {
           if (cancelled) return
+          checkedFlagsVisitsRef.current.add(v.id)
           const active = (res.data?.clinicalFlags?.data || []).filter(
             (f) => String(f.status || "").toUpperCase() === "ACTIVE",
           )
@@ -2601,34 +2626,26 @@ export default function DashboardPage() {
           <div
             ref={toolbarPillRef}
             style={
-              (hoveredTabId || isToolbarSearchExpanded) && restingPillWidthRef.current
+              isToolbarSearchExpanded && restingPillWidthRef.current
                 ? { width: restingPillWidthRef.current }
                 : undefined
             }
-            className="h-10 inline-flex items-center justify-between gap-1 sm:gap-1.5 bg-card/90 dark:bg-slate-900/90 backdrop-blur-xl border border-border/60 rounded-full p-1 shadow-md max-w-full min-w-0 overflow-hidden"
+            onMouseLeave={handleTabHoverLeave}
+            className="h-10 inline-flex items-center justify-between gap-1 sm:gap-1.5 bg-card/90 dark:bg-slate-900/90 backdrop-blur-xl border border-border/60 rounded-full p-1 shadow-md max-w-full min-w-0 overflow-hidden transition-all duration-200 ease-out"
           >
-                {/* Queue Tabs: hidden on narrow/mobile when search opens; otherwise swap hovered tab into an existing label slot without changing pill width */}
+                {/* Queue Tabs: smooth label expand on hover/active without collapsing sibling tabs */}
                 <div
                   className={`items-center gap-1 overflow-x-auto no-scrollbar min-w-0 flex-1 ${
                     isToolbarSearchExpanded && visibleTabLabelCount === 0 ? "hidden" : "flex"
                   }`}
                 >
-                  {(() => {
-                    const hoveredIndex = hoveredTabId
-                      ? availableTabs.findIndex((t) => t.id === hoveredTabId)
-                      : -1
-                    const hoveringCollapsedTab =
-                      visibleTabLabelCount > 0 && hoveredIndex >= visibleTabLabelCount
-
-                    return availableTabs.map((tab, tabIndex) => {
+                  {availableTabs.map((tab, tabIndex) => {
                       const isHovered = hoveredTabId === tab.id
-                      const showLabel =
-                        visibleTabLabelCount === 0
-                          ? false
-                          : hoveringCollapsedTab
-                            ? tabIndex < visibleTabLabelCount - 1 || isHovered
-                            : tabIndex < visibleTabLabelCount
                       const isActive = statusFilter === tab.id
+                      const showLabel =
+                        isToolbarSearchExpanded && visibleTabLabelCount === 0
+                          ? false
+                          : tabIndex < visibleTabLabelCount || isActive || isHovered
                       const count = filterCounts[tab.id] ?? 0
                       const isCompletedTab = tab.id === "COMPLETED"
                       const isToBillTab = tab.id === "TO_BILL" || tab.id === "BILLING"
@@ -2641,11 +2658,17 @@ export default function DashboardPage() {
 
                       const TabIcon = isCompletedTab
                         ? CheckCircle
-                        : isToBillTab || isOutstandingTab
+                        : isToBillTab
                         ? ReceiptText
-                        : isNeedsMeTab || isInCareTab
+                        : isOutstandingTab
+                        ? AlertCircle
+                        : isNeedsMeTab
+                        ? UserPen
+                        : isInCareTab
                         ? Stethoscope
-                        : isOnHoldTab || isTriageTab
+                        : isOnHoldTab
+                        ? PauseCircle
+                        : isTriageTab
                         ? Clock
                         : Activity
 
@@ -2654,13 +2677,7 @@ export default function DashboardPage() {
                           key={tab.id}
                           type="button"
                           onClick={() => setStatusFilter(tab.id)}
-                          onMouseEnter={() => {
-                            if (!hoveredTabId && !isToolbarSearchExpanded && toolbarPillRef.current) {
-                              restingPillWidthRef.current = toolbarPillRef.current.offsetWidth
-                            }
-                            setHoveredTabId(tab.id)
-                          }}
-                          onMouseLeave={() => setHoveredTabId((prev) => (prev === tab.id ? null : prev))}
+                          onMouseEnter={() => handleTabHoverEnter(tab.id)}
                           title={`${tab.label} (${count})`}
                           aria-label={`${tab.label} (${count})`}
                           className={`h-8 inline-flex items-center gap-1 md:gap-1.5 px-2.5 md:px-3 rounded-full text-xs font-medium transition-colors duration-150 cursor-pointer shrink-0 whitespace-nowrap ${
@@ -2684,7 +2701,13 @@ export default function DashboardPage() {
                           }`}
                         >
                           <TabIcon className="h-3.5 w-3.5 shrink-0" />
-                          {showLabel && <span className="truncate max-w-[110px]">{tab.label}</span>}
+                          <span
+                            className={`truncate whitespace-nowrap overflow-hidden transition-[max-width,opacity] duration-200 ease-out ${
+                              showLabel ? "max-w-[110px] opacity-100" : "max-w-0 opacity-0"
+                            }`}
+                          >
+                            {tab.label}
+                          </span>
                           <span
                             className={`text-[10px] px-1.5 py-0.2 rounded-full font-semibold tabular-nums ${
                               isActive
@@ -2710,8 +2733,7 @@ export default function DashboardPage() {
                           </span>
                         </button>
                       )
-                    })
-                  })()}
+                    })}
                 </div>
 
                 <div
@@ -3022,11 +3044,75 @@ export default function DashboardPage() {
                             (sum, dept) => sum + (dept.notes?.newNotes || 0),
                             0,
                           )
+                        const cardFlags = clinicalFlagsByVisit[visit.id] || []
+                        const cardHasCriticalFlag = cardFlags.some(
+                          (f) => String(f.severity || "").toUpperCase() === "CRITICAL",
+                        )
                         return (
                           <div
                             key={visit.id}
-                            className={`p-3 sm:p-4 bg-card/80 dark:bg-slate-900/70 backdrop-blur-sm border border-border/50 dark:border-slate-800 rounded-2xl hover:bg-card/90 dark:hover:bg-slate-900/90 hover:shadow-md transition-all duration-200 ${viewMode === "grid" ? "h-full" : ""}`}
+                            className={`relative p-3 sm:p-4 bg-card/80 dark:bg-slate-900/70 backdrop-blur-sm border border-border/50 dark:border-slate-800 rounded-2xl hover:bg-card/90 dark:hover:bg-slate-900/90 hover:shadow-md transition-all duration-200 ${viewMode === "grid" ? "h-full" : ""}`}
                           >
+                            {canViewClinicalFlags && cardFlags.length > 0 && (
+                              <div className="absolute top-2.5 right-2.5 z-10">
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <span
+                                      className={`relative inline-flex items-center justify-center h-7 w-7 rounded-full border shrink-0 cursor-default ${
+                                        cardHasCriticalFlag
+                                          ? "bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800"
+                                          : "bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800"
+                                      }`}
+                                      aria-label={`${cardFlags.length} active clinical flag(s)`}
+                                    >
+                                      <span
+                                        className={`animate-ping absolute -top-0.5 -right-0.5 inline-flex h-2 w-2 rounded-full opacity-80 ${
+                                          cardHasCriticalFlag ? "bg-rose-500" : "bg-amber-500"
+                                        }`}
+                                      />
+                                      <span
+                                        className={`absolute -top-0.5 -right-0.5 inline-flex h-2 w-2 rounded-full ${
+                                          cardHasCriticalFlag ? "bg-rose-500" : "bg-amber-500"
+                                        }`}
+                                      />
+                                      <Flag className="w-3.5 h-3.5 animate-pulse" />
+                                    </span>
+                                  </TooltipTrigger>
+                                  <TooltipContent className="max-w-xs p-2.5 z-[150]">
+                                    <div className="space-y-1.5 text-xs">
+                                      <p className="font-semibold text-foreground">
+                                        Active Clinical Flags ({cardFlags.length})
+                                      </p>
+                                      <div className="space-y-1">
+                                        {cardFlags.map((flag) => (
+                                          <div key={flag.id} className="flex items-start gap-2">
+                                            <span
+                                              className={`shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
+                                                String(flag.severity).toUpperCase() === "CRITICAL"
+                                                  ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                                                  : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                              }`}
+                                            >
+                                              {flag.severity}
+                                            </span>
+                                            <div className="min-w-0">
+                                              <div className="font-medium text-foreground truncate">
+                                                {flag.title}
+                                              </div>
+                                              {flag.details && (
+                                                <div className="text-[11px] text-muted-foreground line-clamp-2">
+                                                  {flag.details}
+                                                </div>
+                                              )}
+                                            </div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  </TooltipContent>
+                                </Tooltip>
+                              </div>
+                            )}
                             <div
                               className={
                                 viewMode === "grid"
@@ -3199,6 +3285,11 @@ export default function DashboardPage() {
                                       activeDeptInfo.allDepts.length +
                                       (hasVirtualLabChild ? 1 : 0)
 
+                                    const isAtBilling =
+                                      String(activeDeptInfo.status || "").toUpperCase() === "BILLING" ||
+                                      String(activeDeptInfo.status || "").toUpperCase() === "DEPARTMENT_EDITING"
+                                    const billingDuration = activeDeptInfo.duration
+
                                     const pillButton = (
                                       <button
                                         type="button"
@@ -3211,7 +3302,11 @@ export default function DashboardPage() {
                                             setDepartmentToUncancel({ visit, dept: activeDeptInfo.activeDept })
                                           }
                                         }}
-                                        className={`group inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-secondary/15 hover:bg-secondary/25 dark:bg-slate-800/80 dark:hover:bg-slate-800 text-foreground border border-border/60 hover:border-border transition-all shadow-2xs cursor-pointer select-none whitespace-nowrap max-w-full ${
+                                        className={`group inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all shadow-2xs cursor-pointer select-none whitespace-nowrap max-w-full border ${
+                                          isAtBilling
+                                            ? "bg-blue-500/15 hover:bg-blue-500/25 text-blue-700 dark:text-blue-300 border-blue-500/30"
+                                            : "bg-secondary/15 hover:bg-secondary/25 dark:bg-slate-800/80 dark:hover:bg-slate-800 text-foreground border-border/60 hover:border-border"
+                                        } ${
                                           canUncancelActivePill ? "hover:border-rose-400" : ""
                                         }`}
                                         title={
@@ -3222,7 +3317,9 @@ export default function DashboardPage() {
                                         aria-label={`View department timeline for ${getPatientDisplayName(visit.patient)}`}
                                       >
                                         <span className="relative flex h-2 w-2 flex-shrink-0">
-                                          {isPillActive ? (
+                                          {isAtBilling ? (
+                                            <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
+                                          ) : isPillActive ? (
                                             <>
                                               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                                               <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
@@ -3236,36 +3333,14 @@ export default function DashboardPage() {
                                           )}
                                         </span>
                                         <span className="font-semibold truncate max-w-[115px] sm:max-w-[170px]">
-                                          {activeDeptInfo.displayName}
+                                          {isAtBilling ? "At Billing" : "Departments"}
                                         </span>
-                                        {activeDeptInfo.activeDept &&
-                                          canUserSeeDeptAnswerStatus(
-                                            activeDeptInfo.activeDept,
-                                          ) && (
-                                            activeDeptInfo.activeDept
-                                              .hasFinalizedConsultationAnswers ? (
-                                              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 stroke-[2.5] flex-shrink-0" />
-                                            ) : activeDeptInfo.activeDept
-                                                .answerId ? (
-                                              <span
-                                                className="w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0"
-                                                title="Draft consultation answers"
-                                              />
-                                            ) : null
-                                          )}
-                                        {isPillActive &&
-                                          activeDeptInfo.duration &&
-                                          canSeeActivePillDuration && (
-                                            <span className="text-[11px] text-muted-foreground font-normal whitespace-nowrap shrink-0">
-                                              • {activeDeptInfo.duration}
-                                            </span>
-                                          )}
-                                        {isPillPending && (
-                                          <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium whitespace-nowrap shrink-0">
-                                            (Pending)
+                                        {isAtBilling && billingDuration && (
+                                          <span className="text-[11px] opacity-80 font-normal whitespace-nowrap shrink-0">
+                                            • {billingDuration}
                                           </span>
                                         )}
-                                        {totalHierarchyCount > 1 && (
+                                        {totalHierarchyCount > 0 && (
                                           <span className="text-[11px] bg-primary/10 text-primary font-bold px-1.5 py-0.2 rounded-full">
                                             {totalHierarchyCount}
                                           </span>
@@ -3689,10 +3764,33 @@ export default function DashboardPage() {
                                                   })()}
                                                 </div>
                                               )}
+                                              {activeDeptInfo.previousDepartmentName && (
+                                                <div className="text-[11px] text-muted-foreground pt-1 border-t border-border/40">
+                                                  From:{" "}
+                                                  <span className="font-medium text-foreground">
+                                                    {activeDeptInfo.previousDepartmentName}
+                                                  </span>
+                                                </div>
+                                              )}
+                                              {(() => {
+                                                const nextLocs = parseNextLocations((visit as any).nextLocations)
+                                                if (nextLocs.length === 0) return null
+                                                return (
+                                                  <div className="text-[11px] text-muted-foreground pt-1 border-t border-border/40">
+                                                    Next:{" "}
+                                                    <span className="font-medium text-foreground">
+                                                      {nextLocs.map((n) => n.name).join(", ")}
+                                                    </span>
+                                                  </div>
+                                                )
+                                              })()}
+                                              <VisitFlowHistory visitId={visit.id} />
                                             </div>
                                           </PopoverContent>
                                         </Popover>
-                                        {getVisitFlowBadges(visit).map((badge) => {
+                                        {getVisitFlowBadges(visit)
+                                          .filter((badge) => !badge.id.startsWith("loc_"))
+                                          .map((badge) => {
                                           if (badge.id === "returned_from_billing") {
                                             const returnReason = (visit as any).lastReturnReason?.trim() || ""
                                             return (
@@ -3881,10 +3979,6 @@ export default function DashboardPage() {
                                       "IN_PROGRESS" ||
                                     String(matchingLabDept?.status || "").toUpperCase() ===
                                       "ACTIVE"
-                                  const activeVisitFlags = clinicalFlagsByVisit[visit.id] || []
-                                  const hasCriticalFlag = activeVisitFlags.some(
-                                    (f) => String(f.severity || "").toUpperCase() === "CRITICAL",
-                                  )
                                   const labBilledCount = labProducts.filter(
                                     (p: any) => getVisitProductBillingState(p) === "BILLED",
                                   ).length
@@ -3960,55 +4054,6 @@ export default function DashboardPage() {
 
                                   return (
                                     <>
-                                      {canViewClinicalFlags && activeVisitFlags.length > 0 && (
-                                        <Tooltip>
-                                          <TooltipTrigger asChild>
-                                            <span
-                                              className={`inline-flex items-center justify-center h-7 w-7 rounded-full border shrink-0 cursor-default ${
-                                                hasCriticalFlag
-                                                  ? "bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800"
-                                                  : "bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800"
-                                              }`}
-                                              aria-label={`${activeVisitFlags.length} active clinical flag(s)`}
-                                            >
-                                              <Flag className="w-3.5 h-3.5" />
-                                            </span>
-                                          </TooltipTrigger>
-                                          <TooltipContent className="max-w-xs p-2.5">
-                                            <div className="space-y-1.5 text-xs">
-                                              <p className="font-semibold text-foreground">
-                                                Active Clinical Flags ({activeVisitFlags.length})
-                                              </p>
-                                              <div className="space-y-1">
-                                                {activeVisitFlags.map((flag) => (
-                                                  <div key={flag.id} className="flex items-start gap-2">
-                                                    <span
-                                                      className={`shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
-                                                        String(flag.severity).toUpperCase() === "CRITICAL"
-                                                          ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
-                                                          : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                                                      }`}
-                                                    >
-                                                      {flag.severity}
-                                                    </span>
-                                                    <div className="min-w-0">
-                                                      <div className="font-medium text-foreground truncate">
-                                                        {flag.title}
-                                                      </div>
-                                                      {flag.details && (
-                                                        <div className="text-[11px] text-muted-foreground line-clamp-2">
-                                                          {flag.details}
-                                                        </div>
-                                                      )}
-                                                    </div>
-                                                  </div>
-                                                ))}
-                                              </div>
-                                            </div>
-                                          </TooltipContent>
-                                        </Tooltip>
-                                      )}
-
                                       {hasLabRole && (matchingLabDept || (medlabRequestsByVisit[visit.id] || []).length > 0) && (
                                         <>
                                           <Tooltip>
@@ -4086,7 +4131,7 @@ export default function DashboardPage() {
                                                 disabled={navigatingVisitId === visit.id}
                                                 title={isLabAllDone ? "View Lab" : isLabContinue ? "Continue" : "Lab"}
                                                 aria-label={isLabAllDone ? "View Lab" : isLabContinue ? "Continue" : "Lab"}
-                                                className="h-9 w-9 sm:h-10 sm:w-10 bg-cyan-600 hover:bg-cyan-700 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
+                                                className="h-8 w-8 sm:h-9 sm:w-9 bg-cyan-600 hover:bg-cyan-700 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
                                               >
                                                 {navigatingVisitId === visit.id ? (
                                                   <Loader2 className="w-4 h-4 flex-shrink-0 animate-spin" />
@@ -4119,7 +4164,7 @@ export default function DashboardPage() {
                                               }}
                                               title="View Patient History"
                                               aria-label="View Patient History"
-                                              className="h-9 w-9 sm:h-10 sm:w-10 bg-amber-600 hover:bg-amber-700 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
+                                              className="h-8 w-8 sm:h-9 sm:w-9 bg-amber-600 hover:bg-amber-700 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
                                             >
                                               <History className="w-4 h-4 flex-shrink-0" />
                                             </button>
@@ -4140,7 +4185,7 @@ export default function DashboardPage() {
                                               }}
                                               title="Preview Consultation"
                                               aria-label="Preview Consultation"
-                                              className="h-9 w-9 sm:h-10 sm:w-10 bg-slate-500 hover:bg-slate-600 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
+                                              className="h-8 w-8 sm:h-9 sm:w-9 bg-slate-500 hover:bg-slate-600 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
                                             >
                                               <Eye className="w-4 h-4 flex-shrink-0" />
                                             </button>
@@ -4171,7 +4216,7 @@ export default function DashboardPage() {
                                                   : consultButtonLabel
                                               }
                                               disabled={navigatingVisitId === visit.id}
-                                              className="h-9 w-9 sm:h-10 sm:w-10 bg-green-500 hover:bg-green-600 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
+                                              className="h-8 w-8 sm:h-9 sm:w-9 bg-green-500 hover:bg-green-600 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
                                             >
                                               {navigatingVisitId === visit.id ? (
                                                 <Loader2 className="w-4 h-4 flex-shrink-0 animate-spin" />
@@ -4202,7 +4247,7 @@ export default function DashboardPage() {
                                                 }}
                                                 title="Edit Consultation"
                                                 aria-label="Edit Consultation"
-                                                className="h-9 w-9 sm:h-10 sm:w-10 bg-slate-700 hover:bg-slate-800 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
+                                                className="h-8 w-8 sm:h-9 sm:w-9 bg-slate-700 hover:bg-slate-800 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
                                               >
                                                 <FilePenLine className="w-4 h-4 flex-shrink-0" />
                                               </button>
@@ -4231,7 +4276,7 @@ export default function DashboardPage() {
                                           title="Open Triage"
                                           aria-label="Open Triage"
                                           disabled={navigatingVisitId === visit.id}
-                                          className="h-9 w-9 sm:h-10 sm:w-10 bg-indigo-600 hover:bg-indigo-700 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
+                                          className="h-8 w-8 sm:h-9 sm:w-9 bg-indigo-600 hover:bg-indigo-700 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
                                         >
                                           {navigatingVisitId === visit.id ? (
                                             <Loader2 className="w-4 h-4 flex-shrink-0 animate-spin" />
@@ -4257,7 +4302,7 @@ export default function DashboardPage() {
                                           }}
                                           title="Add Department"
                                           aria-label="Add Department"
-                                          className="h-9 w-9 sm:h-10 sm:w-10 bg-purple-500 hover:bg-purple-600 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
+                                          className="h-8 w-8 sm:h-9 sm:w-9 bg-purple-500 hover:bg-purple-600 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
                                         >
                                           <Plus className="w-4 h-4 flex-shrink-0" />
                                         </button>
@@ -4310,7 +4355,7 @@ export default function DashboardPage() {
                                             handleGoToBilling(visit)
                                           }}
                                           title="Continue billing"
-                                          className="h-9 w-9 sm:h-10 sm:w-10 bg-amber-500 hover:bg-amber-600 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center relative"
+                                          className="h-8 w-8 sm:h-9 sm:w-9 bg-amber-500 hover:bg-amber-600 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center relative"
                                         >
                                           {navigatingVisitId === visit.id ? (
                                             <Loader2 className="w-4 h-4 flex-shrink-0 animate-spin" />
@@ -4335,7 +4380,7 @@ export default function DashboardPage() {
                                             toast.info("This visit is currently under consultation and has not been sent to billing yet.")
                                           }}
                                           title="Under Consultation — Not yet sent to billing (Coming Soon)"
-                                          className="h-9 w-9 sm:h-10 sm:w-10 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 rounded-full border border-dashed border-amber-400 dark:border-amber-600 transition-all duration-200 flex items-center justify-center"
+                                          className="h-8 w-8 sm:h-9 sm:w-9 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 rounded-full border border-dashed border-amber-400 dark:border-amber-600 transition-all duration-200 flex items-center justify-center"
                                         >
                                           <Clock className="w-4 h-4 flex-shrink-0 text-amber-500 animate-pulse" />
                                         </button>
@@ -4355,7 +4400,7 @@ export default function DashboardPage() {
                                           }}
                                           title="Bill Visit"
                                           disabled={navigatingVisitId === visit.id}
-                                          className="h-9 w-9 sm:h-10 sm:w-10 bg-blue-500 hover:bg-blue-600 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
+                                          className="h-8 w-8 sm:h-9 sm:w-9 bg-blue-500 hover:bg-blue-600 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
                                         >
                                           {navigatingVisitId === visit.id ? (
                                             <Loader2 className="w-4 h-4 flex-shrink-0 animate-spin" />
@@ -4391,7 +4436,7 @@ export default function DashboardPage() {
                                           disabled={
                                             printingVisitId === visit.id
                                           }
-                                          className="h-9 w-9 sm:h-10 sm:w-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center relative"
+                                          className="h-8 w-8 sm:h-9 sm:w-9 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center relative"
                                         >
                                           <ReceiptText
                                             className={`w-4 h-4 flex-shrink-0 ${printingVisitId === visit.id ? "animate-spin" : ""}`}
@@ -4431,7 +4476,7 @@ export default function DashboardPage() {
                                             }}
                                             title="Preview Consultation"
                                             aria-label="Preview Consultation"
-                                            className="h-9 w-9 sm:h-10 sm:w-10 bg-slate-500 hover:bg-slate-600 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
+                                            className="h-8 w-8 sm:h-9 sm:w-9 bg-slate-500 hover:bg-slate-600 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
                                           >
                                             <Eye className="w-4 h-4 flex-shrink-0" />
                                           </button>
@@ -4504,7 +4549,7 @@ export default function DashboardPage() {
                                           }}
                                           title="Manage & Audit Visit"
                                           aria-label="Manage & Audit Visit"
-                                          className="h-9 w-9 sm:h-10 sm:w-10 bg-indigo-600 hover:bg-indigo-700 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
+                                          className="h-8 w-8 sm:h-9 sm:w-9 bg-indigo-600 hover:bg-indigo-700 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
                                         >
                                           <SlidersHorizontal className="w-4 h-4 flex-shrink-0" />
                                         </button>
@@ -4524,7 +4569,7 @@ export default function DashboardPage() {
                                           }}
                                           title="Visit Settings"
                                           aria-label="Visit Settings"
-                                          className="h-9 w-9 sm:h-10 sm:w-10 bg-slate-700 hover:bg-slate-800 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
+                                          className="h-8 w-8 sm:h-9 sm:w-9 bg-slate-700 hover:bg-slate-800 text-white rounded-full shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center"
                                         >
                                           <Settings className="w-4 h-4 flex-shrink-0" />
                                         </button>
@@ -4547,7 +4592,7 @@ export default function DashboardPage() {
                                         }}
                                         title="Cancel Visit"
                                         aria-label="Cancel Visit"
-                                        className="h-9 w-9 sm:h-10 sm:w-10 bg-rose-100 hover:bg-rose-200 text-rose-700 dark:bg-rose-950/40 dark:hover:bg-rose-950/80 dark:text-rose-400 rounded-full border border-rose-300 dark:border-rose-900/60 shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center cursor-pointer"
+                                        className="h-8 w-8 sm:h-9 sm:w-9 bg-rose-100 hover:bg-rose-200 text-rose-700 dark:bg-rose-950/40 dark:hover:bg-rose-950/80 dark:text-rose-400 rounded-full border border-rose-300 dark:border-rose-900/60 shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center cursor-pointer"
                                       >
                                         <Ban className="w-4 h-4 flex-shrink-0 text-rose-600 dark:text-rose-400" />
                                       </button>
